@@ -31,7 +31,7 @@ check_dependency "$CC_BIN"
 check_dependency "$CXX_BIN"
 
 COMMON_SRC="src/common/security_utils.cpp src/common/secure_envelope.cpp src/common/shared_config.cpp src/common/net_transport.cpp src/common/tor_connection.cpp src/common/base64.cpp src/common/scram.cpp src/common/e2e_crypto.cpp src/common/protocol/wire.cpp src/common/protocol/messages.cpp"
-SERVER_SRC="src/server/user_repository.cpp src/server/chat_server.cpp server.cpp"
+SERVER_SRC="src/server/user_repository.cpp src/server/chat_server.cpp src/server/server_session.cpp src/server/handlers/admin_commands.cpp src/server/handlers/attachment_handlers.cpp src/server/handlers/auth_handlers.cpp src/server/handlers/messaging_handlers.cpp server.cpp"
 ADMIN_SRC="admin_console.cpp"
 RUNTIME_SRC="src/client/platform_runtime.cpp"
 IMGUI_SRC="imgui_src/imgui.cpp imgui_src/imgui_draw.cpp imgui_src/imgui_tables.cpp imgui_src/imgui_widgets.cpp imgui_src/backends/imgui_impl_glfw.cpp imgui_src/backends/imgui_impl_opengl3.cpp"

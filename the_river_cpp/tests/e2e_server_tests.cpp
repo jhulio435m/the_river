@@ -447,8 +447,12 @@ static void RunChecks() {
     admin.Send("[MSG]:" + b64::EncodeString("/whois alice"));
     CHECK(admin.Wait("SYSTEM: WHOIS alice", line) && line.find("huella=" + river::e2e::Fingerprint(ka.pub32)) != std::string::npos,
           "whois shows fingerprint: " + line);
-    admin.Send("[MSG]:" + b64::EncodeString("/passwd bob bob-new-strong-key"));
-    CHECK(admin.Wait("SYSTEM: Clave actualizada para bob"), "/passwd bob");
+    admin.Send("[MSG]:" + b64::EncodeString("/passwd bob bob new strong key"));
+    CHECK(admin.Wait("SYSTEM: Clave actualizada para bob"), "/passwd bob (password with spaces)");
+    admin.Send("[MSG]:" + b64::EncodeString("/kick"));
+    CHECK(admin.Wait("SYSTEM: Uso: /kick <user> [razon]"), "admin command without arguments gets its usage line");
+    admin.Send("[MSG]:" + b64::EncodeString("/nosuchcommand"));
+    CHECK(admin.Wait("SYSTEM: Comando admin no reconocido. Usa /help."), "unknown admin command rejected");
 
     // ---- CHANGE2 hardening: reserved / case-variant names, iterations ----
     CHECK(NewUser(admin, u3, p3), "/newuser user3");
@@ -511,12 +515,12 @@ static void RunChecks() {
     {
         Conn h("hwid");
         h.Connect();
-        CHECK(Login(h, "bob", "bob-new-strong-key", "hw-other") == "SYSTEM: HWID NO RECONOCIDO.", "HWID mismatch refused");
+        CHECK(Login(h, "bob", "bob new strong key", "hw-other") == "SYSTEM: HWID NO RECONOCIDO.", "HWID mismatch refused");
     }
     {
         Conn n("newpass");
         n.Connect();
-        CHECK(Login(n, "bob", "bob-new-strong-key", "hw-bob") == "OK", "login with /passwd key");
+        CHECK(Login(n, "bob", "bob new strong key", "hw-bob") == "OK", "login with the full /passwd key (spaces kept)");
     }
 
     // ---- pre-auth deadline ----

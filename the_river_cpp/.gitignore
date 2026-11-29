@@ -20,3 +20,6 @@ build_cmake/
 build_san/
 river_unit_tests
 river_integration_tests
+
+# Client E2E identity keys (private)
+river_identity_*.key

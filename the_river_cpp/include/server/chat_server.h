@@ -21,7 +21,8 @@
 // * Run() (main thread): accept loop (select with 1 s timeout), then the
 //   graceful shutdown sequence once a stop is requested.
 // * One detached handler thread per connection (HandleClient): reads frames,
-//   enqueues replies. It alone closes its descriptor (UnregisterSocket).
+//   routes each command line through kCommandRoutes to its On* handler
+//   (handlers/*.cpp) and enqueues replies. It alone closes its descriptor (UnregisterSocket).
 // * One writer thread per connection (WriterLoop): drains that connection's
 //   outbound queue onto the socket. Started in RegisterSocket and joined in
 //   UnregisterSocket before the descriptor is closed, so no thread ever
@@ -115,7 +116,106 @@ private:
         bool isAdmin = false;
     };
 
+    // ---- Per-connection protocol handling (server_session.cpp) -------------
+    // State owned by one handler thread for the lifetime of its connection.
+    struct Connection {
+        SocketHandle socket = kInvalidSocket;
+        std::shared_ptr<SocketChannel> self;
+        std::string nick;
+        std::string hwid;
+        std::string sessionId;
+        bool authed = false;             // session registered (AUTH_OK + no pending change)
+        bool isAdmin = false;
+        bool firstLoginPending = false;  // AUTH_OK sent, waiting for [CHANGE2]
+        // Outstanding AUTH_CHALLENGE2 (one per connection; AUTH_START replaces it).
+        std::string pendingUser;
+        std::string pendingHwid;
+        std::string pendingClientNonce;
+        std::string pendingCombinedNonce;
+        std::string pendingSaltHex;
+        int pendingIterations = 0;
+        time_t pendingIssuedAt = 0;
+        // Per-minute budgets.
+        time_t rateWindowStart = 0;
+        int linesInWindow = 0;
+        int messagesInWindow = 0;
+        int attachmentsInWindow = 0;
+        int attachmentChunksInWindow = 0;
+        int framesInWindow = 0;
+        int keyLookupsInWindow = 0;
+        bool keyLimitNoticeSent = false;
+        int preAuthLines = 0;
+        int failedProofs = 0;
+
+        bool Proven() const { return authed || firstLoginPending; }  // AUTH_OK received
+    };
+    // What the read loop does after a frame or line.
+    enum class Flow { Continue, Close };
+    // Who may send a command: a line arriving in any other state is ignored.
+    enum class Access { Any, PreAuth, FirstLogin, Authenticated };
+    using CommandHandler = Flow (ChatServer::*)(Connection&, const std::string& args);
+    struct CommandRoute {
+        const char* prefix;  // e.g. "[MSG]:"; args = the rest of the line
+        Access access;
+        CommandHandler handler;
+    };
+    static const CommandRoute kCommandRoutes[];
+
     void HandleClient(SocketHandle clientSocket);
+    Flow ProcessFrame(Connection& conn, std::uint16_t frameType, std::string& raw);
+    Flow ProcessTextLine(Connection& conn, std::string& raw);
+    Flow DispatchCommand(Connection& conn, const std::string& line);
+    void FinishConnection(Connection& conn);
+    void ResetRateWindowIfNeeded(Connection& conn);
+    // Queues `notice`, closes after it is sent, and tells the loop to stop.
+    Flow CloseWith(Connection& conn, const std::string& notice);
+
+    // Command handlers (handlers/*.cpp).
+    Flow OnLegacyLogin(Connection& conn, const std::string& args);
+    Flow OnAuthStart(Connection& conn, const std::string& args);
+    Flow OnAuthProof(Connection& conn, const std::string& args);
+    Flow OnChange2(Connection& conn, const std::string& args);
+    Flow OnKeySet(Connection& conn, const std::string& args);
+    Flow OnKeyGet(Connection& conn, const std::string& args);
+    Flow OnRoomMessage(Connection& conn, const std::string& args);
+    Flow OnPm2(Connection& conn, const std::string& args);
+    Flow OnPmx(Connection& conn, const std::string& args);
+    Flow OnPrivateMessage(Connection& conn, const std::string& args, bool queueIfOffline);
+    Flow OnAttachOffer(Connection& conn, const std::string& args);
+    Flow OnAttachmentChunk(Connection& conn, const std::string& payload);
+    // Session registration shared by AUTH_PROOF (Ok) and CHANGE2.
+    void StartAuthenticatedSession(Connection& conn, bool afterChange);
+
+    // ---- Admin commands (handlers/admin_commands.cpp) ----------------------
+    struct AdminContext {
+        SocketHandle socket;
+        const ClientSession& admin;
+        const std::vector<std::string>& parts;  // whitespace tokens, parts[0] = "/cmd"
+        const std::string& command;             // whole line (for RestAfterToken)
+    };
+    using AdminHandler = void (ChatServer::*)(const AdminContext&);
+    struct AdminRoute {
+        const char* name;
+        std::size_t minArgs;  // tokens required after the command name
+        const char* usage;    // sent when fewer are given
+        AdminHandler handler;
+    };
+    static const AdminRoute kAdminRoutes[];
+    void AdminHelp(const AdminContext& ctx);
+    void AdminWhois(const AdminContext& ctx);
+    void AdminAccounts(const AdminContext& ctx);
+    void AdminBans(const AdminContext& ctx);
+    void AdminBanUser(const AdminContext& ctx);
+    void AdminResetHwid(const AdminContext& ctx);
+    void AdminDelUser(const AdminContext& ctx);
+    void AdminAnnounce(const AdminContext& ctx);
+    void AdminNewUser(const AdminContext& ctx);
+    void AdminPasswd(const AdminContext& ctx);
+    void AdminBanHwid(const AdminContext& ctx);
+    void AdminUnbanHwid(const AdminContext& ctx);
+    void AdminUsers(const AdminContext& ctx);
+    void AdminKick(const AdminContext& ctx);
+
     void HeartbeatLoop();
     void WriterLoop(std::shared_ptr<SocketChannel> channel);
     // Enqueue operations (non-blocking). Return false if the frame was dropped.

@@ -39,6 +39,11 @@ target_link_libraries(river_common PUBLIC
 
 add_library(river_server_core STATIC
     src/server/chat_server.cpp
+    src/server/server_session.cpp
+    src/server/handlers/admin_commands.cpp
+    src/server/handlers/attachment_handlers.cpp
+    src/server/handlers/auth_handlers.cpp
+    src/server/handlers/messaging_handlers.cpp
     src/server/user_repository.cpp
 )
 target_include_directories(river_server_core PUBLIC
