@@ -13,8 +13,13 @@ bool ParseAuthStart(const std::string& args, AuthStart& out) {
 
 bool ParseAuthProof(const std::string& args, AuthProof& out) {
     const std::vector<std::string> f = SplitFields(args);
-    if (f.size() != 4) return false;
-    out = AuthProof{f[0], f[1], f[2], f[3]};
+    if (f.size() != 4 && f.size() != 6 && f.size() != 7) return false;
+    out = AuthProof{f[0], f[1], f[2], f[3], "", "", ""};
+    if (f.size() >= 6) {
+        out.devicePubB64 = f[4];
+        out.deviceSigB64 = f[5];
+    }
+    if (f.size() == 7) out.enrollCode = f[6];
     return true;
 }
 

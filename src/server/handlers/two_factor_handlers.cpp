@@ -53,7 +53,7 @@ ChatServer::Flow ChatServer::OnAuthTotp(Connection& conn, const std::string& arg
                 long long lastStep = 0;
                 std::int64_t step = 0;
                 ok = repo_.GetTotp(conn.nick, secret, lastStep) &&
-                     river::totp::Verify(secret, msg.value, static_cast<std::int64_t>(time(nullptr)), lastStep, step) &&
+                     river::totp::Verify(secret, msg.value, static_cast<std::int64_t>(NowUnix()), lastStep, step) &&
                      repo_.AcceptTotpStep(conn.nick, step);  // atomic: a code works once
                 break;
             }
@@ -114,7 +114,7 @@ ChatServer::Flow ChatServer::OnTotpConfirm(Connection& conn, const std::string& 
         return Flow::Continue;
     }
     std::int64_t step = 0;
-    if (!river::totp::Verify(conn.pendingTotpSecret, args, static_cast<std::int64_t>(time(nullptr)), 0, step)) {
+    if (!river::totp::Verify(conn.pendingTotpSecret, args, static_cast<std::int64_t>(NowUnix()), 0, step)) {
         SendLine(conn.socket, kWrongCodeNotice);
         return Flow::Continue;
     }
@@ -135,8 +135,10 @@ ChatServer::Flow ChatServer::OnTotpConfirm(Connection& conn, const std::string& 
     LogRuntime("SEC", "2FA activada para '" + conn.nick + "'.");
     // Shown once; the server keeps only their hashes.
     SendLine(conn.socket, "TOTP_BACKUP:" + Join(shown, ','));
-    SendLine(conn.socket, "SYSTEM: 2FA ACTIVADA.");
+    // The token goes before the notice: a client that reacts to the notice
+    // (e.g. logs out right away) has already stored it.
     SendResumeToken(conn);
+    SendLine(conn.socket, "SYSTEM: 2FA ACTIVADA.");
     return Flow::Continue;
 }
 
@@ -149,7 +151,7 @@ ChatServer::Flow ChatServer::OnTotpDisable(Connection& conn, const std::string& 
             long long lastStep = 0;
             std::int64_t step = 0;
             ok = repo_.GetTotp(conn.nick, secret, lastStep) &&
-                 river::totp::Verify(secret, msg.value, static_cast<std::int64_t>(time(nullptr)), lastStep, step) &&
+                 river::totp::Verify(secret, msg.value, static_cast<std::int64_t>(NowUnix()), lastStep, step) &&
                  repo_.AcceptTotpStep(conn.nick, step);
         } else if (msg.kind == AuthTotp::Kind::Backup) {
             ok = repo_.ConsumeBackupCode(conn.nick, river::totp::NormalizeBackupCode(msg.value));

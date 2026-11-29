@@ -136,6 +136,15 @@ std::string ChatServer::FakeSaltHex(const std::string& username) const {
     return ToLowerAscii(HmacSha256Hex(fakeSaltSecret_, "river-fake-salt|" + username)).substr(0, 32);
 }
 
+void ChatServer::SetClockForTesting(std::function<long long()> clock) {
+    clock_ = clock;
+    repo_.SetClock(std::move(clock));
+}
+
+long long ChatServer::NowUnix() const {
+    return clock_ ? clock_() : static_cast<long long>(time(nullptr));
+}
+
 void ChatServer::RequestStop() {
     g_stopRequested.store(true);
 }

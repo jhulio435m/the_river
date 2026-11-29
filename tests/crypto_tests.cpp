@@ -401,7 +401,7 @@ void TestDeviceKey() {
     assert(!Verify(a.pub32, msg, tampered));
     assert(!Verify(a.pub32, msg, sig.substr(1)));
     assert(Fingerprint(a.pub32).size() == 39);
-    assert(FileName("alice") == "river_device_alice.key");
+    assert(FileName() == "river_device.key");
 
     // File: created once (0600), then loaded unchanged; a corrupt file is refused.
     const std::string path = TempPath("device.key");

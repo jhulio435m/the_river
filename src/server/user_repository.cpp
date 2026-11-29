@@ -77,6 +77,10 @@ std::string BackupCodeHash(const std::string& username, const std::string& norma
     return HashPassword("river-totp-backup|" + LowerAscii(username) + "|" + normalizedCode);
 }
 
+std::string EnrollmentHash(const std::string& username, const std::string& normalizedCode) {
+    return HashPassword("river-enroll|" + LowerAscii(username) + "|" + normalizedCode);
+}
+
 std::string ResumeTokenHash(const std::string& token) {
     return HashPassword("river-resume|" + token);
 }
@@ -87,6 +91,15 @@ bool UserRepository::IsReservedUsername(const std::string& username) {
     const std::string lower = LowerAscii(username);
     return lower == "admin" || lower == "system" || lower == "server" ||
            lower == LowerAscii(river::AdminUsername());
+}
+
+void UserRepository::SetClock(std::function<long long()> clock) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    clock_ = std::move(clock);
+}
+
+long long UserRepository::NowUnix() const {
+    return clock_ ? clock_() : static_cast<long long>(std::time(nullptr));
 }
 
 UserRepository::~UserRepository() {
@@ -352,6 +365,13 @@ bool UserRepository::InitSchema() {
         return false;
     }
 
+    // v5: device keys. Existing accounts start with no device and enroll the
+    // first one they log in with (same trust-on-first-use as the HWID).
+    if (!EnsureDeviceTablesLocked() || (SchemaVersionLocked() < 5 && !SetSchemaVersionLocked(5))) {
+        ExecSQLLocked("ROLLBACK;");
+        return false;
+    }
+
     if (!EnsureDefaultAdminLocked()) {
         ExecSQLLocked("ROLLBACK;");
         return false;
@@ -589,10 +609,15 @@ bool UserRepository::CompleteFirstLoginWithCredential(const std::string& oldUser
             ok = st.Step() == SQLITE_DONE && sqlite3_changes(db_) > 0;
         }
     }
-    // The renamed account starts fresh: nothing keyed by either name carries over.
+    // The device that did the first login keeps its enrollment under the new
+    // name (moved to a placeholder so the cleanup below does not drop it).
+    const std::string movingTag = "\x01moving";
+    if (ok) ok = ExecWithTextLocked("UPDATE user_devices SET username=? WHERE username=?;", movingTag, oldUsername);
+    // The renamed account starts fresh: nothing else keyed by either name carries over.
     for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;",
                             "DELETE FROM user_totp WHERE username=?;", "DELETE FROM totp_backup_codes WHERE username=?;",
-                            "DELETE FROM resume_tokens WHERE username=?;"}) {
+                            "DELETE FROM resume_tokens WHERE username=?;", "DELETE FROM device_enrollments WHERE username=?;",
+                            "DELETE FROM user_devices WHERE username=?;"}) {
         for (const std::string* name : {&oldUsername, &newUsername}) {
             if (!ok) break;
             Stmt st(db_, sql);
@@ -601,6 +626,7 @@ bool UserRepository::CompleteFirstLoginWithCredential(const std::string& oldUser
             ok = st.Step() == SQLITE_DONE;
         }
     }
+    if (ok) ok = ExecWithTextLocked("UPDATE user_devices SET username=? WHERE username=?;", newUsername, movingTag);
     if (!ok) {
         ExecSQLLocked("ROLLBACK;");
         return false;
@@ -638,7 +664,8 @@ bool UserRepository::DeleteUser(const std::string& username) {
     }
     for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;",
                             "DELETE FROM user_totp WHERE username=?;", "DELETE FROM totp_backup_codes WHERE username=?;",
-                            "DELETE FROM resume_tokens WHERE username=?;"}) {
+                            "DELETE FROM resume_tokens WHERE username=?;", "DELETE FROM device_enrollments WHERE username=?;",
+                            "DELETE FROM user_devices WHERE username=?;"}) {
         if (!ok) break;
         Stmt st(db_, sql);
         if (!st.ok()) { ok = false; break; }
@@ -942,8 +969,10 @@ bool UserRepository::GetTotp(const std::string& username, std::string& secret, l
     if (!st.ok()) return false;
     st.Text(1, username);
     if (st.Step() != SQLITE_ROW) return false;
+    // Text-safe sealed form (base64 fields): the binary form can contain NUL
+    // bytes, which a TEXT bind would truncate.
     std::string opened;
-    if (!river::OpenPayloadBinary(st.ColText(0), opened) || opened.empty()) return false;
+    if (!river::OpenPayload(st.ColText(0), opened) || opened.empty()) return false;
     secret = opened;
     lastStep = st.ColInt64(1);
     return true;
@@ -955,7 +984,7 @@ bool UserRepository::EnableTotp(const std::string& username,
                                 const std::vector<std::string>& backupCodes) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (db_ == nullptr || username.empty() || secret.empty()) return false;
-    const std::string sealed = river::SealPayloadBinary(secret);
+    const std::string sealed = river::SealPayload(secret);
     if (sealed.empty()) return false;
     if (!ExecSQLLocked("BEGIN IMMEDIATE;")) return false;
     bool ok = ExecWithTextLocked("DELETE FROM totp_backup_codes WHERE username=?;", username);
@@ -967,7 +996,7 @@ bool UserRepository::EnableTotp(const std::string& username,
             st.Text(1, username);
             st.Text(2, sealed);
             st.Int64(3, acceptedStep);
-            st.Int64(4, static_cast<long long>(std::time(nullptr)));
+            st.Int64(4, NowUnix());
             ok = st.Step() == SQLITE_DONE;
         }
     }
@@ -1029,7 +1058,7 @@ int UserRepository::RemainingBackupCodes(const std::string& username) {
 bool UserRepository::IssueResumeToken(const std::string& username, const std::string& hwid, const std::string& token) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (db_ == nullptr || token.empty()) return false;
-    const long long now = static_cast<long long>(std::time(nullptr));
+    const long long now = NowUnix();
     {
         Stmt prune(db_, "DELETE FROM resume_tokens WHERE expires_at < ?;");
         if (prune.ok()) {
@@ -1054,7 +1083,7 @@ bool UserRepository::ConsumeResumeToken(const std::string& username, const std::
     st.Text(1, ResumeTokenHash(token));
     st.Text(2, username);
     st.Text(3, hwid);
-    st.Int64(4, static_cast<long long>(std::time(nullptr)));
+    st.Int64(4, NowUnix());
     return st.Step() == SQLITE_DONE && sqlite3_changes(db_) == 1;
 }
 
@@ -1071,4 +1100,105 @@ void UserRepository::RevokeResumeTokensForHwid(const std::string& hwid) {
 void UserRepository::RevokeResumeTokensFor(const std::string& username, const std::string& hwid) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (db_ != nullptr) ExecWithTextLocked("DELETE FROM resume_tokens WHERE username=? AND hwid=?;", username, hwid);
+}
+
+// ---- Device keys -------------------------------------------------------------------
+
+bool UserRepository::EnsureDeviceTablesLocked() {
+    return ExecSQLLocked(
+               "CREATE TABLE IF NOT EXISTS user_devices ("
+               "username TEXT NOT NULL COLLATE NOCASE,"
+               "pubkey TEXT NOT NULL,"
+               "added_at INTEGER NOT NULL,"
+               "last_seen INTEGER NOT NULL,"
+               "PRIMARY KEY (username, pubkey)"
+               ");") &&
+           ExecSQLLocked(
+               "CREATE TABLE IF NOT EXISTS device_enrollments ("
+               "username TEXT NOT NULL COLLATE NOCASE,"
+               "code_hash TEXT NOT NULL,"
+               "expires_at INTEGER NOT NULL,"
+               "PRIMARY KEY (username, code_hash)"
+               ");");
+}
+
+int UserRepository::CountDevices(const std::string& username) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return 0;
+    Stmt st(db_, "SELECT COUNT(*) FROM user_devices WHERE username=?;");
+    if (!st.ok()) return 0;
+    st.Text(1, username);
+    return st.Step() == SQLITE_ROW ? static_cast<int>(st.ColInt64(0)) : 0;
+}
+
+bool UserRepository::TouchDevice(const std::string& username, const std::string& pubKeyB64) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || pubKeyB64.empty()) return false;
+    Stmt st(db_, "UPDATE user_devices SET last_seen=? WHERE username=? AND pubkey=?;");
+    if (!st.ok()) return false;
+    st.Int64(1, NowUnix());
+    st.Text(2, username);
+    st.Text(3, pubKeyB64);
+    return st.Step() == SQLITE_DONE && sqlite3_changes(db_) == 1;
+}
+
+bool UserRepository::AddDevice(const std::string& username, const std::string& pubKeyB64) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || pubKeyB64.empty()) return false;
+    const long long now = NowUnix();
+    Stmt st(db_, "INSERT OR IGNORE INTO user_devices (username, pubkey, added_at, last_seen) VALUES (?, ?, ?, ?);");
+    if (!st.ok()) return false;
+    st.Text(1, username);
+    st.Text(2, pubKeyB64);
+    st.Int64(3, now);
+    st.Int64(4, now);
+    return st.Step() == SQLITE_DONE;
+}
+
+bool UserRepository::RemoveDevice(const std::string& username, const std::string& pubKeyB64) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return false;
+    return ExecWithTextLocked("DELETE FROM user_devices WHERE username=? AND pubkey=?;", username, pubKeyB64) &&
+           sqlite3_changes(db_) == 1;
+}
+
+std::vector<DeviceRecord> UserRepository::ListDevices(const std::string& username) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    std::vector<DeviceRecord> out;
+    if (db_ == nullptr) return out;
+    Stmt st(db_, "SELECT pubkey, added_at, last_seen FROM user_devices WHERE username=? ORDER BY added_at;");
+    if (!st.ok()) return out;
+    st.Text(1, username);
+    while (st.Step() == SQLITE_ROW) out.push_back(DeviceRecord{st.ColText(0), st.ColInt64(1), st.ColInt64(2)});
+    return out;
+}
+
+bool UserRepository::IssueEnrollment(const std::string& username, const std::string& code) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || code.empty()) return false;
+    const long long now = NowUnix();
+    {
+        Stmt prune(db_, "DELETE FROM device_enrollments WHERE expires_at < ?;");
+        if (prune.ok()) {
+            prune.Int64(1, now);
+            prune.Step();
+        }
+    }
+    Stmt st(db_, "INSERT OR REPLACE INTO device_enrollments (username, code_hash, expires_at) VALUES (?, ?, ?);");
+    if (!st.ok()) return false;
+    st.Text(1, username);
+    st.Text(2, EnrollmentHash(username, code));
+    st.Int64(3, now + kEnrollmentTtlSeconds);
+    return st.Step() == SQLITE_DONE;
+}
+
+bool UserRepository::ConsumeEnrollment(const std::string& username, const std::string& code) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || code.empty()) return false;
+    Stmt st(db_, "DELETE FROM device_enrollments WHERE username=? AND code_hash=? AND expires_at >= ?;");
+    if (!st.ok()) return false;
+    st.Text(1, username);
+    st.Text(2, EnrollmentHash(username, code));
+    st.Int64(3, NowUnix());
+    return st.Step() == SQLITE_DONE && sqlite3_changes(db_) == 1;
 }

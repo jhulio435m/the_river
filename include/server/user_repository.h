@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -19,6 +20,13 @@ struct BannedHwidRecord {
     std::string hwid;
     std::string reason;
     long long bannedAt = 0;
+};
+
+// One enrolled device (public key as base64 of the 32-byte Ed25519 key).
+struct DeviceRecord {
+    std::string pubKeyB64;
+    long long addedAt = 0;
+    long long lastSeen = 0;
 };
 
 struct UserSummary {
@@ -56,8 +64,8 @@ public:
     // offline PMs: 200 per recipient (at most 50 of them from one sender),
     // 7 day TTL. Schema 3: server_settings table, case-insensitive usernames.
     // Schema 4: two-factor authentication (user_totp, totp_backup_codes,
-    // resume_tokens).
-    static constexpr int kSchemaVersion = 4;
+    // resume_tokens). Schema 5: device keys (user_devices, device_enrollments).
+    static constexpr int kSchemaVersion = 5;
     static constexpr int kRoomHistoryKeep = 500;
     static constexpr int kRoomHistoryReplay = 100;
     static constexpr int kOfflinePmPerRecipient = 200;
@@ -67,9 +75,14 @@ public:
     static constexpr long long kOfflinePmTtlSeconds = 7LL * 24 * 3600;
     static constexpr int kTotpBackupCodes = 8;
     static constexpr long long kResumeTokenTtlSeconds = 12LL * 3600;
+    static constexpr long long kEnrollmentTtlSeconds = 7LL * 24 * 3600;
 
     UserRepository() = default;
     ~UserRepository();
+
+    // Unix time used for timestamps and expiries (default: the system clock).
+    // Tests replace it to exercise expiries and time windows exactly.
+    void SetClock(std::function<long long()> clock);
 
     bool Open(const std::string& dbPath);
     void Close();
@@ -161,6 +174,17 @@ public:
     void RevokeResumeTokensForHwid(const std::string& hwid);
     void RevokeResumeTokensFor(const std::string& username, const std::string& hwid);
 
+    // ---- Device keys ----------------------------------------------------------
+    int CountDevices(const std::string& username);
+    // True (and updates last_seen) if the key is enrolled for the account.
+    bool TouchDevice(const std::string& username, const std::string& pubKeyB64);
+    bool AddDevice(const std::string& username, const std::string& pubKeyB64);
+    bool RemoveDevice(const std::string& username, const std::string& pubKeyB64);
+    std::vector<DeviceRecord> ListDevices(const std::string& username);
+    // One-time enrollment codes (normalized, stored as hashes, 7 day TTL).
+    bool IssueEnrollment(const std::string& username, const std::string& code);
+    bool ConsumeEnrollment(const std::string& username, const std::string& code);
+
 private:
     int SchemaVersionLocked();
     bool SetSchemaVersionLocked(int version);
@@ -173,9 +197,13 @@ private:
     bool EnsureCaseInsensitiveUsernamesLocked();
     bool PruneExpiredOfflinePmsLocked();
     bool EnsureTwoFactorTablesLocked();
+    bool EnsureDeviceTablesLocked();
     bool ExecWithTextLocked(const char* sql, const std::string& a, const std::string& b = std::string());
     std::string NextSequentialUsernameLocked();
 
+    long long NowUnix() const;
+
+    std::function<long long()> clock_;
     sqlite3* db_ = nullptr;
     std::string fakeSaltSecret_;
     std::mutex mutex_;

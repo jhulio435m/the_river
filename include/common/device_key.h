@@ -19,8 +19,9 @@ struct DeviceKey {
 
 bool Generate(DeviceKey& out);
 
-// "river_device_<user>.key" (file name only; caller adds the directory).
-std::string FileName(const std::string& user);
+// "river_device.key": one key per installation, shared by every account used
+// there (an account rename at first login keeps its device). File name only.
+std::string FileName();
 
 // Loads the key at `path`, or creates it (0600, atomic) when the file does
 // not exist. `created` tells which. False if the file exists but is invalid:

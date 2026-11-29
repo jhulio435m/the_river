@@ -13,6 +13,7 @@
 #include "common/base64.h"
 #include "common/scram.h"
 #include "common/security_utils.h"
+#include "common/totp.h"
 #include "server/user_repository.h"
 
 namespace {
@@ -573,8 +574,60 @@ void TestRandomInitialPasswords() {
 
 }  // namespace
 
+// Repository side of 2FA and device keys. The secret round trip runs many
+// times: sealed values are random, so a storage bug that depends on their
+// bytes (e.g. a NUL truncating a TEXT bind) only shows up statistically.
+void TestTwoFactorAndDevices() {
+    const std::string path = TempDbPath();
+    UserRepository repo;
+    assert(repo.Open(path) && repo.InitSchema());
+    std::string user;
+    assert(CreateUser(repo, user));
+
+    for (int i = 0; i < 300; ++i) {
+        const std::string secret = river::totp::NewSecret();
+        assert(repo.EnableTotp(user, secret, 1000 + i, {"aaaaabbbbb"}));
+        std::string loaded;
+        long long lastStep = 0;
+        assert(repo.GetTotp(user, loaded, lastStep));
+        assert(loaded == secret && lastStep == 1000 + i);
+    }
+    assert(repo.HasTotp(user));
+    // Replay guard: only a newer step is recorded.
+    assert(repo.AcceptTotpStep(user, 2000) && !repo.AcceptTotpStep(user, 2000) && !repo.AcceptTotpStep(user, 1999));
+    // Backup codes are single use.
+    assert(repo.ConsumeBackupCode(user, "aaaaabbbbb") && !repo.ConsumeBackupCode(user, "aaaaabbbbb"));
+    // Resume tokens: single use, bound to the HWID, revocable.
+    assert(repo.IssueResumeToken(user, "hw1", "tok-a"));
+    assert(!repo.ConsumeResumeToken(user, "hw2", "tok-a"));
+    assert(repo.ConsumeResumeToken(user, "hw1", "tok-a") && !repo.ConsumeResumeToken(user, "hw1", "tok-a"));
+    assert(repo.IssueResumeToken(user, "hw1", "tok-b"));
+    repo.RevokeResumeTokensFor(user, "hw1");
+    assert(!repo.ConsumeResumeToken(user, "hw1", "tok-b"));
+    assert(repo.DisableTotp(user) && !repo.HasTotp(user) && !repo.DisableTotp(user));
+
+    // Devices and enrollment codes.
+    assert(repo.CountDevices(user) == 0 && repo.AddDevice(user, "PUB1") && repo.CountDevices(user) == 1);
+    assert(repo.TouchDevice(user, "PUB1") && !repo.TouchDevice(user, "PUB2"));
+    assert(repo.IssueEnrollment(user, "codecode12"));
+    assert(!repo.ConsumeEnrollment(user, "wrongcode1"));
+    assert(repo.ConsumeEnrollment(user, "codecode12") && !repo.ConsumeEnrollment(user, "codecode12"));
+    assert(repo.ListDevices(user).size() == 1 && repo.RemoveDevice(user, "PUB1") && repo.CountDevices(user) == 0);
+
+    // The first-login rename keeps the device that did that login.
+    std::string fresh;
+    assert(CreateUser(repo, fresh) && repo.AddDevice(fresh, "PUBX"));
+    assert(Rename(repo, fresh, "renamed_user", "renamed-user-password-1"));
+    assert(repo.CountDevices("renamed_user") == 1 && repo.TouchDevice("renamed_user", "PUBX"));
+    assert(repo.CountDevices(fresh) == 0);
+    assert(repo.DeleteUser("renamed_user") && repo.CountDevices("renamed_user") == 0);
+    repo.Close();
+    std::remove(path.c_str());
+}
+
 int main() {
     SetTestEnv();
+    TestTwoFactorAndDevices();
     TestUserRepositoryLifecycle();
     TestV1Migration();
     TestKeysHistoryAndOfflinePms();

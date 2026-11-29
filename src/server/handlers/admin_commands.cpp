@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "common/base64.h"
+#include "common/device_key.h"
+#include "common/totp.h"
 #include "common/e2e_crypto.h"
 #include "common/protocol/wire.h"
 #include "common/security_utils.h"
@@ -33,6 +35,9 @@ const ChatServer::AdminRoute ChatServer::kAdminRoutes[] = {
     {"/users", 0, "", &ChatServer::AdminUsers},
     {"/kick", 1, "SYSTEM: Uso: /kick <user> [razon]", &ChatServer::AdminKick},
     {"/reset2fa", 1, "SYSTEM: Uso: /reset2fa <user>", &ChatServer::AdminReset2fa},
+    {"/newdevice", 1, "SYSTEM: Uso: /newdevice <user>", &ChatServer::AdminNewDevice},
+    {"/devices", 1, "SYSTEM: Uso: /devices <user>", &ChatServer::AdminDevices},
+    {"/revokedevice", 2, "SYSTEM: Uso: /revokedevice <user> <huella>", &ChatServer::AdminRevokeDevice},
 };
 
 void ChatServer::HandleAdminCommand(SocketHandle clientSocket,
@@ -64,7 +69,7 @@ void ChatServer::AdminHelp(const AdminContext& ctx) {
         "SYSTEM: /newuser | /passwd <user> <new-key> | /banhwid <hwid> [reason] | "
         "/unbanhwid <hwid> | /banuser <user> [reason] | /bans | /users | /accounts | "
         "/whois <user> | /kick <user> [reason] | /resethwid <user> | /deluser <user> | "
-        "/announce <text> | /reset2fa <user>");
+        "/announce <text> | /reset2fa <user> | /newdevice <user> | /devices <user> | /revokedevice <user> <fp>");
 }
 
 void ChatServer::AdminWhois(const AdminContext& ctx) {
@@ -86,7 +91,8 @@ void ChatServer::AdminWhois(const AdminContext& ctx) {
                      " | hwid=" + (target.hwid.empty() ? "-" : target.hwid) +
                      " | sesion=" + FormatDuration(now - target.connectedAt) +
                      " | ultima actividad hace " + FormatDuration(now - target.lastSeen) +
-                     " | huella=" + fingerprint);
+                     " | huella=" + fingerprint + " | equipos=" + std::to_string(repo_.CountDevices(ctx.parts[1])) +
+                     " | 2fa=" + (repo_.HasTotp(ctx.parts[1]) ? "si" : "no"));
         return;
     }
     UserRecord record = repo_.FindUserByUsername(ctx.parts[1]);
@@ -99,7 +105,8 @@ void ChatServer::AdminWhois(const AdminContext& ctx) {
                  " | desconectado | admin=" + (record.isAdmin ? "si" : "no") +
                  " | primer_acceso=" + (record.firstLogin ? "pendiente" : "completado") +
                  " | hwid=" + (record.hwid.empty() ? "-" : record.hwid) +
-                 " | huella=" + fingerprint);
+                 " | huella=" + fingerprint + " | equipos=" + std::to_string(repo_.CountDevices(ctx.parts[1])) +
+                     " | 2fa=" + (repo_.HasTotp(ctx.parts[1]) ? "si" : "no"));
 }
 
 void ChatServer::AdminAccounts(const AdminContext& ctx) {
@@ -285,4 +292,52 @@ void ChatServer::AdminReset2fa(const AdminContext& ctx) {
     } else {
         SendLine(ctx.socket, "SYSTEM: " + ctx.parts[1] + " no tiene 2FA activa.");
     }
+}
+
+void ChatServer::AdminNewDevice(const AdminContext& ctx) {
+    // One-time code that lets <user> enroll one more device (7 days). It goes
+    // only to this admin connection and is never logged.
+    if (!repo_.UserExists(ctx.parts[1])) {
+        SendLine(ctx.socket, "SYSTEM: Usuario '" + ctx.parts[1] + "' no existe.");
+        return;
+    }
+    const std::string code = river::totp::NewBackupCode();
+    if (code.empty() || !repo_.IssueEnrollment(ctx.parts[1], river::totp::NormalizeBackupCode(code))) {
+        SendLine(ctx.socket, "SYSTEM: No se pudo crear el codigo de alta.");
+        return;
+    }
+    AuditAdminAction(ctx.admin.nick, "newdevice", ctx.parts[1]);
+    SendLine(ctx.socket, "SYSTEM: CODIGO DE ALTA para " + ctx.parts[1] + ": " + code +
+                             " (un solo uso, valido 7 dias; entregalo por un canal seguro)");
+}
+
+void ChatServer::AdminDevices(const AdminContext& ctx) {
+    const std::vector<DeviceRecord> devices = repo_.ListDevices(ctx.parts[1]);
+    if (devices.empty()) {
+        SendLine(ctx.socket, "SYSTEM: " + ctx.parts[1] + " no tiene equipos registrados.");
+        return;
+    }
+    SendLine(ctx.socket, "SYSTEM: Equipos de " + ctx.parts[1] + " (" + std::to_string(devices.size()) + "):");
+    for (const DeviceRecord& d : devices) {
+        std::string raw;
+        river::base64::DecodeToString(d.pubKeyB64, raw);
+        SendLine(ctx.socket, "SYSTEM:   " + river::device::Fingerprint(raw) +
+                                 " | alta " + FormatTimestamp(static_cast<time_t>(d.addedAt)) +
+                                 " | ultimo uso " + FormatTimestamp(static_cast<time_t>(d.lastSeen)));
+    }
+}
+
+void ChatServer::AdminRevokeDevice(const AdminContext& ctx) {
+    for (const DeviceRecord& d : repo_.ListDevices(ctx.parts[1])) {
+        std::string raw;
+        river::base64::DecodeToString(d.pubKeyB64, raw);
+        if (river::device::Fingerprint(raw) != ctx.parts[2]) continue;
+        if (!repo_.RemoveDevice(ctx.parts[1], d.pubKeyB64)) break;
+        AuditAdminAction(ctx.admin.nick, "revokedevice", ctx.parts[1] + " " + ctx.parts[2]);
+        // Its sessions end now; the other devices simply log in again.
+        if (KickUser(ctx.parts[1], "Equipo revocado por admin.")) BroadcastUsers();
+        SendLine(ctx.socket, "SYSTEM: Equipo " + ctx.parts[2] + " revocado para " + ctx.parts[1] + ".");
+        return;
+    }
+    SendLine(ctx.socket, "SYSTEM: " + ctx.parts[1] + " no tiene un equipo con huella " + ctx.parts[2] + ".");
 }

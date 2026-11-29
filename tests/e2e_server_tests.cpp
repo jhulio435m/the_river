@@ -11,7 +11,10 @@
 #include <memory>
 #include <mutex>
 
+#include <map>
+
 #include "common/base64.h"
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/net_platform.h"
 #include "common/scram.h"
@@ -126,9 +129,34 @@ std::vector<std::string> Split(const std::string& s) {
     while (true) { size_t p = s.find(':', st); if (p == std::string::npos) { f.push_back(s.substr(st)); return f; } f.push_back(s.substr(st, p - st)); st = p + 1; }
 }
 
-// Returns "OK", "FIRST", or the failure line.
+// One device key per test "machine" (HWID string), like river_device.key.
+river::device::DeviceKey& DeviceFor(const std::string& hwid) {
+    static std::map<std::string, river::device::DeviceKey> keys;
+    auto it = keys.find(hwid);
+    if (it == keys.end()) {
+        river::device::DeviceKey k;
+        river::device::Generate(k);
+        it = keys.emplace(hwid, k).first;
+    }
+    return it->second;
+}
+
+enum class DeviceMode { Sign, None, BadSignature };
+
+// Returns "OK", "FIRST", "2FA" or the failure line. Signs with `device`
+// (default: DeviceFor(hwid)); `enrollCode` is the /newdevice code if any.
+std::string LoginWith(Conn& c, const std::string& user, const std::string& pass, const std::string& hwid,
+                      const river::device::DeviceKey* device, DeviceMode mode, const std::string& enrollCode,
+                      bool* sigOk = nullptr, std::string* challengeOut = nullptr);
+
 std::string Login(Conn& c, const std::string& user, const std::string& pass, const std::string& hwid,
                   bool* sigOk = nullptr, std::string* challengeOut = nullptr) {
+    return LoginWith(c, user, pass, hwid, &DeviceFor(hwid), DeviceMode::Sign, "", sigOk, challengeOut);
+}
+
+std::string LoginWith(Conn& c, const std::string& user, const std::string& pass, const std::string& hwid,
+                      const river::device::DeviceKey* device, DeviceMode mode, const std::string& enrollCode,
+                      bool* sigOk, std::string* challengeOut) {
     const std::string cn = river::scram::RandomNonceHex(16);
     c.Send("[AUTH_START]:2:" + user + ":" + hwid + ":" + cn);
     std::string line;
@@ -142,7 +170,14 @@ std::string Login(Conn& c, const std::string& user, const std::string& pass, con
     const std::string am = river::scram::BuildAuthMessage(user, hwid, cn, combined, salt, iter);
     std::string proof, expSig;
     if (!river::scram::ComputeClientProof(pass, salt, iter, am, proof, expSig)) return "PROOF_FAIL";
-    c.Send("[AUTH_PROOF]:" + user + ":" + hwid + ":" + combined + ":" + b64::EncodeString(proof));
+    std::string deviceFields;
+    if (mode != DeviceMode::None && device != nullptr) {
+        const std::string signedText =
+            river::device::LoginMessage(mode == DeviceMode::Sign ? am : am + "-other-exchange");
+        deviceFields = ":" + b64::EncodeString(device->pub32) + ":" + b64::EncodeString(river::device::Sign(*device, signedText));
+        if (!enrollCode.empty()) deviceFields += ":" + enrollCode;
+    }
+    c.Send("[AUTH_PROOF]:" + user + ":" + hwid + ":" + combined + ":" + b64::EncodeString(proof) + deviceFields);
     // Either AUTH_OK or a SYSTEM failure.
     for (int i = 0; i < 40; ++i) {
         std::string l;
@@ -158,7 +193,8 @@ std::string Login(Conn& c, const std::string& user, const std::string& pass, con
             }
             return "AUTH_OK_ONLY";
         }
-        for (const char* fail : {"SYSTEM: CREDENCIALES INCORRECTAS.", "SYSTEM: ACCESO BLOQUEADO.", "SYSTEM: HWID NO RECONOCIDO."})
+        for (const char* fail : {"SYSTEM: CREDENCIALES INCORRECTAS.", "SYSTEM: ACCESO BLOQUEADO.", "SYSTEM: HWID NO RECONOCIDO.",
+                                 "SYSTEM: DISPOSITIVO NO AUTORIZADO."})
             if (c.Wait(fail, 1)) return fail;
     }
     return "TIMEOUT";
@@ -313,6 +349,7 @@ static void RunChecks() {
     sig = false;
     CHECK(Login(a, "user1", p1, "hw-alice", &sig) == "FIRST", "user1 first login");
     CHECK(sig, "first-login AUTH_OK signature verifies");
+    CHECK(a.Wait("SYSTEM: Equipo registrado para user1"), "first login enrolls the device");
     CHECK(Change2(a, "alice", "alice-strong-key-1") == "OK", "CHANGE2 -> alice");
     {
         auto lines = a.Drain();
@@ -563,7 +600,8 @@ static void RunChecks() {
     {
         Conn h("hwid");
         h.Connect();
-        CHECK(Login(h, "bob", "bob new strong key", "hw-other") == "SYSTEM: HWID NO RECONOCIDO.", "HWID mismatch refused");
+        CHECK(Login(h, "bob", "bob new strong key", "hw-other") == "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+              "another machine with the right password is refused (device key, not HWID)");
     }
     {
         Conn n("newpass");
@@ -653,9 +691,102 @@ static void RunChecks() {
             CHECK(EnableTotp(n, secret, backups), "2FA enabled again");
             n.Send("[TOTP_DISABLE]:123456");
             CHECK(n.Wait("SYSTEM: CODIGO 2FA INCORRECTO."), "/2fa off needs a valid code");
-            n.Send("[TOTP_DISABLE]:" + TotpNow(secret, 1));
-            CHECK(n.Wait("SYSTEM: 2FA DESACTIVADA."), "/2fa off with a valid code");
+            const std::string offCode = TotpNow(secret, 1);
+            n.Send("[TOTP_DISABLE]:" + offCode);
+            const bool off = n.Wait("SYSTEM: 2FA DESACTIVADA.", 8000);
+            std::string seen;
+            if (!off)
+                for (const auto& l : n.Drain()) seen += "\n  " + l;
+            CHECK(off, "/2fa off with a valid code (" + offCode + ", t=" + std::to_string(time(nullptr) % 30) + ")" + seen);
         }
+    }
+
+    // ---- device keys ----
+    {
+        Conn admin("admin-devices");
+        admin.Connect();
+        CHECK(Login(admin, "admin", "admin-bootstrap-key", "hw-admin") == "2FA" &&
+                  SendTotp(admin, "backup:" + adminBackups[2]) == "OK",
+              "admin logs in (device key + 2FA backup code)");
+        admin.Drain();
+        std::string u5, p5;
+        CHECK(NewUser(admin, u5, p5), "/newuser for the device-key user");
+        {
+            Conn e("erin");
+            e.Connect();
+            CHECK(Login(e, u5, p5, "hw-erin") == "FIRST", "erin first login from her machine");
+            CHECK(e.Wait("SYSTEM: Equipo registrado para " + u5), "first device enrolled automatically");
+            CHECK(Change2(e, "erin", "erin-strong-key-1") == "OK", "erin CHANGE2 (device follows the rename)");
+        }
+        {
+            Conn ok("erin-again");
+            ok.Connect();
+            CHECK(Login(ok, "erin", "erin-strong-key-1", "hw-erin") == "OK", "same device logs in after the rename");
+        }
+        river::device::DeviceKey laptop, thief;
+        river::device::Generate(laptop);
+        river::device::Generate(thief);
+        {
+            Conn x("erin-thief");
+            x.Connect();
+            CHECK(LoginWith(x, "erin", "erin-strong-key-1", "hw-erin", &thief, DeviceMode::Sign, "") ==
+                      "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+                  "right password + spoofed HWID from another device is refused");
+            CHECK(!x.Wait("AUTH_OK:", 300), "no AUTH_OK for an unauthorized device");
+        }
+        {
+            Conn old("erin-oldclient");
+            old.Connect();
+            CHECK(LoginWith(old, "erin", "erin-strong-key-1", "hw-erin", nullptr, DeviceMode::None, "") ==
+                      "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+                  "a login without a device key is refused once the account has devices");
+        }
+        {
+            Conn bad("erin-badsig");
+            bad.Connect();
+            CHECK(LoginWith(bad, "erin", "erin-strong-key-1", "hw-erin", &DeviceFor("hw-erin"), DeviceMode::BadSignature,
+                            "") == "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+                  "the enrolled key signing another exchange is refused (no replay)");
+        }
+        admin.Drain();
+        admin.Send("[MSG]:" + b64::EncodeString("/newdevice erin"));
+        std::string line, code;
+        CHECK(admin.Wait("SYSTEM: CODIGO DE ALTA para erin: ", line), "/newdevice gives a one-time code");
+        code = line.substr(std::string("SYSTEM: CODIGO DE ALTA para erin: ").size());
+        code = code.substr(0, code.find(' '));
+        {
+            Conn l("erin-laptop");
+            l.Connect();
+            CHECK(LoginWith(l, "erin", "erin-strong-key-1", "hw-laptop", &laptop, DeviceMode::Sign, code) == "OK",
+                  "a new device with the code is enrolled and logs in");
+        }
+        {
+            Conn again("erin-code-reuse");
+            again.Connect();
+            CHECK(LoginWith(again, "erin", "erin-strong-key-1", "hw-erin", &thief, DeviceMode::Sign, code) ==
+                      "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+                  "an enrollment code works only once");
+        }
+        admin.Drain();
+        admin.Send("[MSG]:" + b64::EncodeString("/devices erin"));
+        CHECK(admin.Wait("SYSTEM: Equipos de erin (2):"), "/devices lists both devices");
+        admin.Send("[MSG]:" + b64::EncodeString("/revokedevice erin " + river::device::Fingerprint(laptop.pub32)));
+        CHECK(admin.Wait("SYSTEM: Equipo " + river::device::Fingerprint(laptop.pub32) + " revocado para erin."),
+              "/revokedevice");
+        {
+            Conn l("erin-laptop-revoked");
+            l.Connect();
+            CHECK(LoginWith(l, "erin", "erin-strong-key-1", "hw-laptop", &laptop, DeviceMode::Sign, "") ==
+                      "SYSTEM: DISPOSITIVO NO AUTORIZADO.",
+                  "a revoked device is refused");
+            Conn ok("erin-desk");
+            ok.Connect();
+            CHECK(Login(ok, "erin", "erin-strong-key-1", "hw-erin") == "OK", "the other device still logs in");
+        }
+        admin.Drain();
+        admin.Send("[MSG]:" + b64::EncodeString("/whois erin"));
+        CHECK(admin.Wait("SYSTEM: WHOIS erin", line) && line.find("equipos=1") != std::string::npos,
+              "/whois shows the device count: " + line);
     }
 
     // ---- pre-auth deadline ----

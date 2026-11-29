@@ -50,6 +50,12 @@ void TestProtocolMessages() {
     assert(ParseAuthStart("2:alice:hw:00ff", start) && start.version == "2" && start.user == "alice" &&
            start.hwid == "hw" && start.clientNonce == "00ff");
     assert(!ParseAuthStart("2:alice:hw", start));
+    AuthProof proof;
+    assert(ParseAuthProof("alice:hw:nonce:cHJvb2Y=", proof) && proof.devicePubB64.empty());
+    assert(ParseAuthProof("alice:hw:nonce:cHJvb2Y=:UFVC:U0lH", proof) && proof.devicePubB64 == "UFVC" &&
+           proof.deviceSigB64 == "U0lH" && proof.enrollCode.empty());
+    assert(ParseAuthProof("alice:hw:nonce:cHJvb2Y=:UFVC:U0lH:abcde-fghjk", proof) && proof.enrollCode == "abcde-fghjk");
+    assert(!ParseAuthProof("alice:hw:nonce:cHJvb2Y=:UFVC", proof));
     Change2 change;
     assert(ParseChange2("bob:salt:4096:aa:bb", change) && change.serverKeyHex == "bb");
     assert(!ParseChange2("bob:salt:4096:aa", change));

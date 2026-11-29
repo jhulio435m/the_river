@@ -43,12 +43,16 @@ struct AuthStart {
 };
 bool ParseAuthStart(const std::string& args, AuthStart& out);
 
-// [AUTH_PROOF]:<user>:<hwid>:<combinedNonce>:<proofB64>
+// [AUTH_PROOF]:<user>:<hwid>:<combinedNonce>:<proofB64>[:<devicePubB64>:<deviceSigB64>[:<enrollCode>]]
+// The device fields are absent for pre-device-key clients.
 struct AuthProof {
     std::string user;
     std::string hwid;
     std::string combinedNonce;
     std::string proofB64;
+    std::string devicePubB64;
+    std::string deviceSigB64;
+    std::string enrollCode;  // one-time code from /newdevice, for a new device
 };
 bool ParseAuthProof(const std::string& args, AuthProof& out);
 

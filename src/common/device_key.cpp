@@ -57,8 +57,8 @@ bool Generate(DeviceKey& out) {
     return true;
 }
 
-std::string FileName(const std::string& user) {
-    return "river_device_" + user + ".key";
+std::string FileName() {
+    return "river_device.key";
 }
 
 bool LoadOrCreate(const std::string& path, DeviceKey& out, bool& created) {

@@ -1048,7 +1048,9 @@ void RunFakeOfflineTests() {
         if (StartsWith(l, "[PM2]:bob:")) leaked = true;
     }
     CHECK(!leaked, "O no [PM2]:bob sent to the unverified new key");
-    CHECK(d->AnyLog([](const std::string& l) { return Contains(l, "retenido"); }), "O SYSTEM line: message held");
+    // WaitText polls the driver; AnyLog only sees lines already dumped and
+    // raced with the held-message notice under slow (sanitizer) builds.
+    CHECK(d->WaitText("retenido", 5000), "O SYSTEM line: message held");
     SendText(c, "PM2:bob:" + std::to_string(now) + ":" +
                     SealB64(*bob2, "alice", alicePub, Rm1Text("from new key", now)));
     CHECK(d->WaitText("|bob|P|[PM] [clave no verificada] from new key"),
@@ -1464,7 +1466,7 @@ void RunRealTwoFactor() {
     CHECK(d.WaitState([](const std::string& l) {
               return Contains(l, "STATE|conn=" + std::to_string(static_cast<int>(ConnState::TWO_FACTOR_REQUIRED)) + "|");
           }, 20000),
-          "T after /logout a new login asks for the code (resume token revoked)");
+          "T after /logout a new login asks for the code (resume token revoked)\n" + d.State() + "\n" + d.LastLogs(12));
     d.Cmd("totp " + codeAt(1));
     CHECK(d.WaitAuth(15000), "T the authenticator code completes the login");
 }

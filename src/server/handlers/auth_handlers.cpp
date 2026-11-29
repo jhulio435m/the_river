@@ -7,6 +7,8 @@
 #include <thread>
 
 #include "common/base64.h"
+#include "common/device_key.h"
+#include "common/totp.h"
 #include "common/protocol/messages.h"
 #include "common/protocol/wire.h"
 #include "common/scram.h"
@@ -53,7 +55,7 @@ ChatServer::Flow ChatServer::OnAuthStart(Connection& conn, const std::string& ar
     conn.pendingHwid = msg.hwid;
     conn.pendingClientNonce = msg.clientNonce;
     conn.pendingCombinedNonce = msg.clientNonce + serverNonce;
-    conn.pendingIssuedAt = time(nullptr);
+    conn.pendingIssuedAt = static_cast<time_t>(NowUnix());
     SendLine(conn.socket, "AUTH_CHALLENGE2:" + conn.pendingCombinedNonce + ":" + conn.pendingSaltHex + ":" +
                               std::to_string(conn.pendingIterations));
     return Flow::Continue;
@@ -65,7 +67,7 @@ ChatServer::Flow ChatServer::OnAuthProof(Connection& conn, const std::string& ar
     const bool shapeOk = ParseAuthProof(args, msg) && !conn.pendingCombinedNonce.empty() &&
                          msg.user == conn.pendingUser && msg.hwid == conn.pendingHwid &&
                          msg.combinedNonce == conn.pendingCombinedNonce &&
-                         time(nullptr) - conn.pendingIssuedAt <= kLoginChallengeTtlSeconds &&
+                         NowUnix() - conn.pendingIssuedAt <= kLoginChallengeTtlSeconds &&
                          river::base64::DecodeToString(msg.proofB64, proofRaw) &&
                          proofRaw.size() == river::scram::kKeyBytes;
     const std::string user = conn.pendingUser;
@@ -75,24 +77,41 @@ ChatServer::Flow ChatServer::OnAuthProof(Connection& conn, const std::string& ar
                                                  conn.pendingSaltHex, conn.pendingIterations)
                 : std::string();
     conn.pendingCombinedNonce.clear();  // single use
+    // The device key only counts when its signature covers this exact SCRAM
+    // exchange (both nonces), so a captured signature cannot be replayed.
+    DeviceClaim device;
+    if (shapeOk && !msg.devicePubB64.empty()) {
+        std::string pubRaw, pubB64, sigRaw, sigB64;
+        if (DecodeB64Field(msg.devicePubB64, pubRaw, pubB64) && DecodeB64Field(msg.deviceSigB64, sigRaw, sigB64) &&
+            river::device::Verify(pubRaw, river::device::LoginMessage(authMessage), sigRaw)) {
+            device.pubKeyB64 = pubB64;
+            device.enrollCode = msg.enrollCode;
+        }
+    }
     std::string serverSignature;
     LoginResult login;
     if (shapeOk && !authMessage.empty())
-        login = AuthorizeLoginProof(user, hwid, authMessage, proofRaw, serverSignature);
+        login = AuthorizeLoginProof(user, hwid, authMessage, proofRaw, device, serverSignature);
     if (login.code != LoginCode::Ok && login.code != LoginCode::FirstLogin) {
         // Throttle: delay failed answers for a username (or the whole server)
         // under attack; never delay a valid proof.
         const int delay = FailureDelayMillis(ToLowerAscii(user));
         if (delay > 0) ThrottleSleep(delay);
-        const char* notice = login.code == LoginCode::Blocked        ? "SYSTEM: ACCESO BLOQUEADO."
-                             : login.code == LoginCode::HwidMismatch ? "SYSTEM: HWID NO RECONOCIDO."
-                                                                     : "SYSTEM: CREDENCIALES INCORRECTAS.";
+        const char* notice = login.code == LoginCode::Blocked              ? "SYSTEM: ACCESO BLOQUEADO."
+                             : login.code == LoginCode::HwidMismatch       ? "SYSTEM: HWID NO RECONOCIDO."
+                             : login.code == LoginCode::DeviceUnauthorized ? "SYSTEM: DISPOSITIVO NO AUTORIZADO."
+                                                                           : "SYSTEM: CREDENCIALES INCORRECTAS.";
         if (++conn.failedProofs >= kMaxFailedProofsPerConnection) return CloseWith(conn, notice);
         SendLine(conn.socket, notice);
         return Flow::Continue;
     }
 
     SendLine(conn.socket, "AUTH_OK:" + river::base64::EncodeString(serverSignature));
+    if (login.newDevice) {
+        std::string pubRaw;
+        river::base64::DecodeToString(login.devicePubB64, pubRaw);
+        SendLine(conn.socket, "SYSTEM: Equipo registrado para " + user + " (huella " + river::device::Fingerprint(pubRaw) + ").");
+    }
     conn.hwid = hwid;
     conn.nick = user;
     conn.isAdmin = login.isAdmin;
@@ -234,6 +253,7 @@ ChatServer::LoginResult ChatServer::AuthorizeLoginProof(const std::string& usern
                                                         const std::string& hwid,
                                                         const std::string& authMessage,
                                                         const std::string& clientProofRaw,
+                                                        const DeviceClaim& device,
                                                         std::string& serverSignatureRaw) {
     serverSignatureRaw.clear();
     // No lockout: a valid proof is always evaluated (and admitted by the
@@ -268,9 +288,14 @@ ChatServer::LoginResult ChatServer::AuthorizeLoginProof(const std::string& usern
             result.code = LoginCode::InvalidCredentials;
         } else if (!record.isAdmin && repo_.IsHwidBanned(hwid)) {
             result.code = LoginCode::Blocked;
-        } else if (!record.isAdmin && !record.hwid.empty() && record.hwid != hwid) {
+        } else if (!AuthorizeDevice(username, device, result)) {
+            result.code = LoginCode::DeviceUnauthorized;
+        } else if (result.devicePubB64.empty() && !record.isAdmin && !record.hwid.empty() && record.hwid != hwid) {
+            // Pre-device-key client on an account without devices: HWID binding as before.
             result.code = LoginCode::HwidMismatch;
         } else {
+            // HWID is still recorded (bans are by HWID), but with a device key
+            // it is no longer what admits the login.
             if (!record.isAdmin && record.hwid.empty()) repo_.UpdateUserHwid(username, hwid);
             result.code = record.firstLogin ? LoginCode::FirstLogin : LoginCode::Ok;
         }
@@ -279,10 +304,35 @@ ChatServer::LoginResult ChatServer::AuthorizeLoginProof(const std::string& usern
 
     if (result.code == LoginCode::Ok || result.code == LoginCode::FirstLogin) {
         ClearLoginFailures(userKey);
-    } else if (result.code == LoginCode::InvalidCredentials) {
+    } else {
+        // Also for valid-password answers (blocked, HWID, device): they tell an
+        // attacker the password is right, so they must not be free to probe.
         RecordLoginFailure(userKey);
     }
     return result;
+}
+
+bool ChatServer::AuthorizeDevice(const std::string& username, const DeviceClaim& device, LoginResult& result) {
+    const int devices = repo_.CountDevices(username);
+    if (device.pubKeyB64.empty()) {
+        // Old client (or invalid signature): only accounts that never enrolled a device.
+        return devices == 0;
+    }
+    if (repo_.TouchDevice(username, device.pubKeyB64)) {
+        result.devicePubB64 = device.pubKeyB64;
+        return true;
+    }
+    const bool firstDevice = devices == 0;
+    const bool withCode =
+        !firstDevice && !device.enrollCode.empty() &&
+        repo_.ConsumeEnrollment(username, river::totp::NormalizeBackupCode(device.enrollCode));
+    if (!firstDevice && !withCode) return false;
+    if (!repo_.AddDevice(username, device.pubKeyB64)) return false;
+    result.devicePubB64 = device.pubKeyB64;
+    result.newDevice = true;
+    LogRuntime("SEC", std::string("Equipo nuevo para '") + username + "' (" +
+                          (firstDevice ? "primer equipo" : "codigo de alta") + ").");
+    return true;
 }
 
 void ChatServer::CompleteLogin(SocketHandle clientSocket, const ClientSession& session, bool afterChange) {

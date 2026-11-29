@@ -24,6 +24,7 @@ river_e2e_client_tests
 secure_river.db*
 *.log
 admin_audit.jsonl
+server_runtime.jsonl
 tor_server_wsl.conf
 tor_bin/
 tor_data/

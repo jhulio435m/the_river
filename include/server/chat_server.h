@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <ctime>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -51,7 +52,15 @@ public:
     // Async-signal-safe: only sets an atomic flag polled by Run().
     static void RequestStop();
 
+    // Unix time for TOTP windows, challenge lifetimes and repository expiries
+    // (default: system clock). Tests use a fixed clock to hit edge cases.
+    void SetClockForTesting(std::function<long long()> clock);
+
 private:
+    friend class ChatServerTestPeer;  // tests/server_handler_tests.cpp
+    long long NowUnix() const;
+    std::function<long long()> clock_;
+
     struct OutboundFrame {
         std::uint16_t type = 0;
         std::string payload;
@@ -110,12 +119,22 @@ private:
         FirstLogin = 1,
         InvalidCredentials = -1,
         HwidMismatch = -2,
-        Blocked = -3
+        Blocked = -3,
+        DeviceUnauthorized = -4
     };
 
     struct LoginResult {
         LoginCode code = LoginCode::InvalidCredentials;
         bool isAdmin = false;
+        // Device key accepted for this login ("" for a pre-device-key client
+        // on an account without devices). newDevice: enrolled just now.
+        std::string devicePubB64;
+        bool newDevice = false;
+    };
+    // A device key whose signature over this login verified ("" if none).
+    struct DeviceClaim {
+        std::string pubKeyB64;
+        std::string enrollCode;
     };
 
     // ---- Per-connection protocol handling (server_session.cpp) -------------
@@ -232,6 +251,9 @@ private:
     void AdminUsers(const AdminContext& ctx);
     void AdminKick(const AdminContext& ctx);
     void AdminReset2fa(const AdminContext& ctx);
+    void AdminNewDevice(const AdminContext& ctx);
+    void AdminDevices(const AdminContext& ctx);
+    void AdminRevokeDevice(const AdminContext& ctx);
 
     void HeartbeatLoop();
     void WriterLoop(std::shared_ptr<SocketChannel> channel);
@@ -281,7 +303,12 @@ private:
                                     const std::string& hwid,
                                     const std::string& authMessage,
                                     const std::string& clientProofRaw,
+                                    const DeviceClaim& device,
                                     std::string& serverSignatureRaw);
+    // Device policy for a valid proof: known device, first device of the
+    // account (auto-enroll), or a new one with a valid /newdevice code.
+    // False = this device is not authorized for the account.
+    bool AuthorizeDevice(const std::string& username, const DeviceClaim& device, LoginResult& result);
     // Deterministic fake challenge parameters for unknown users (spec 2).
     std::string FakeSaltHex(const std::string& username) const;
     // Registers the session and sends ACCESO CONCEDIDO, SESSION, history and

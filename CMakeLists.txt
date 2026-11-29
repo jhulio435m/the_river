@@ -164,6 +164,11 @@ add_test(NAME river_integration_tests COMMAND river_integration_tests)
 # ChatClient through a local SOCKS5 shim against fake servers and the real
 # server. No display or Tor needed; each picks free ports.
 if(UNIX)
+    # Server handlers in-process (socketpair links, fixed clock).
+    add_executable(river_server_handler_tests tests/server_handler_tests.cpp)
+    target_link_libraries(river_server_handler_tests PRIVATE river_server_core)
+    add_test(NAME river_server_handler_tests COMMAND river_server_handler_tests)
+
     add_executable(river_e2e_server_tests tests/e2e_server_tests.cpp)
     target_link_libraries(river_e2e_server_tests PRIVATE river_common)
     add_test(NAME river_e2e_server_tests
