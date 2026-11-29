@@ -87,6 +87,15 @@ public:
     // messages and uploads held for that peer.
     void TrustPeerKey(const std::string& user);
 
+    // Two-factor authentication (chat_client_auth.cpp).
+    // Answers "2FA REQUIRED" with a 6-digit code, or a backup code.
+    bool SendTotpCode(const std::string& code, bool backupCode);
+    // /2fa on: asks the server for a secret (shown as a QR by the UI).
+    bool BeginTotpSetup();
+    bool ConfirmTotpSetup(const std::string& code);
+    // /2fa off: needs a current code or a backup code.
+    bool DisableTotp(const std::string& code);
+
 private:
     struct IncomingAttachmentTransfer {
         AttachmentPayload attachment;
@@ -178,6 +187,12 @@ private:
     LineFlow OnKeyLookupLimitNotice(const std::string& line, const std::string& rest);
     LineFlow OnServerCloseNotice(const std::string& line, const std::string& rest);
     LineFlow OnKeyRejectedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnTwoFactorRequiredNotice(const std::string& line, const std::string& rest);
+    LineFlow OnWrongTotpNotice(const std::string& line, const std::string& rest);
+    LineFlow OnTotpSetupLine(const std::string& line, const std::string& rest);
+    LineFlow OnTotpBackupLine(const std::string& line, const std::string& rest);
+    LineFlow OnResumeTokenLine(const std::string& line, const std::string& rest);
+    LineFlow OnTwoFactorChangedNotice(const std::string& line, const std::string& rest);
 
     int SendRawLine(const std::string& payload);
     bool HandleAttachmentBroadcast(const std::string& line);
@@ -297,6 +312,10 @@ private:
     std::string authClientNonce_;
     std::string authExpectedServerSig_;
     std::string authHwid_;
+    // Single-use 2FA resume token (memory only, like the remembered
+    // credentials): answers "2FA REQUIRED" on an automatic reconnect.
+    std::string resumeToken_;
+    bool resumeAttempted_ = false;  // this connection already tried the token
 
     // 0 = banner not seen yet, 1 = PROTO=2 banner, 2 = incompatible server.
     std::atomic<int> bannerState_{0};

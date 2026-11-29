@@ -65,6 +65,7 @@ void ChatClient::ResetAuthExchange() {
     WipeString(authExpectedServerSig_);
     authHwid_.clear();
     authVerified_.store(false);
+    resumeAttempted_ = false;
 }
 
 bool ChatClient::SendAuthProof(const std::string& challengeLine) {
@@ -256,4 +257,49 @@ bool ChatClient::SendFirstLoginChange(const std::string& newUser, const std::str
         return false;
     }
     return true;
+}
+
+// ---- Two-factor authentication -------------------------------------------------
+
+namespace {
+
+// Six ASCII digits (a TOTP code) or an "xxxxx-xxxxx" backup code; nothing
+// that could break the ':'-separated line.
+bool IsSendableCode(const std::string& code) {
+    if (code.empty() || code.size() > 32) return false;
+    for (char c : code) {
+        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool ChatClient::SendTotpCode(const std::string& code, bool backupCode) {
+    // Only after a verified AUTH_OK: a fake server never sees the code.
+    if (!authVerified_.load() || !IsSendableCode(code)) {
+        state_.SetLastError(UiText("Invalid code.", "Codigo invalido."));
+        return false;
+    }
+    state_.SetAuthActionPending(true);
+    state_.ClearLastError();
+    state_.SetStatusDetail(UiText("Verifying the second factor...", "Verificando el segundo factor..."));
+    return SendRawLine(std::string("[AUTH_TOTP]:") + (backupCode ? "backup:" : "") + code + "\n") >= 0;
+}
+
+bool ChatClient::BeginTotpSetup() {
+    return SendRawLine("[TOTP_SETUP]\n") >= 0;
+}
+
+bool ChatClient::ConfirmTotpSetup(const std::string& code) {
+    if (!IsSendableCode(code)) return false;
+    return SendRawLine("[TOTP_CONFIRM]:" + code + "\n") >= 0;
+}
+
+bool ChatClient::DisableTotp(const std::string& code) {
+    if (!IsSendableCode(code)) return false;
+    // Six digits: authenticator code; anything else: a backup code.
+    const bool sixDigits = code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos;
+    return SendRawLine(std::string("[TOTP_DISABLE]:") + (sixDigits ? "" : "backup:") + code + "\n") >= 0;
 }

@@ -83,10 +83,11 @@ void ProcessLocalCommand(ChatClient& client,
     }
 
     if (cmd == "/help" || cmd == "/?") {
-        state.AddSystemLog("Commands: /clear /help /users /ping /msg <user> <text> /r <text> /fingerprint [user] /trust <user> /logout");
+        state.AddSystemLog("Commands: /clear /help /users /ping /msg <user> <text> /r <text> /fingerprint [user] /trust <user> /2fa on|off /logout");
         state.AddSystemLog("  /msg (/pm, /w) sends an end-to-end encrypted private message; /r replies to the last one.");
         state.AddSystemLog("  /fingerprint shows your key fingerprint, or <user>'s; compare it with them over another channel.");
         state.AddSystemLog("  /trust <user> accepts <user>'s changed key (after checking its fingerprint) and sends the messages held for them.");
+        state.AddSystemLog("  /2fa on enables a second factor (scan the QR with an authenticator app); /2fa off <code> disables it.");
         state.AddSystemLog("  Up/Down recall sent lines, Tab completes nicknames.");
         state.AddSystemLog("  Admins: /adminhelp lists server commands; other /commands are sent to the server.");
         return;
@@ -161,6 +162,20 @@ void ProcessLocalCommand(ChatClient& client,
             return;
         }
         client.TrustPeerKey(target);
+        return;
+    }
+
+    if (cmd == "/2fa") {
+        std::string action;
+        std::string code;
+        SplitCommand(rest, action, code);
+        if (action == "on") {
+            if (!client.BeginTotpSetup()) state.AddSystemLog("SYSTEM: Could not start 2FA setup.");
+        } else if (action == "off" && !code.empty()) {
+            if (!client.DisableTotp(code)) state.AddSystemLog("SYSTEM: Usage: /2fa off <6-digit code | backup code>");
+        } else {
+            state.AddSystemLog("SYSTEM: Usage: /2fa on | /2fa off <6-digit code | backup code>");
+        }
         return;
     }
 

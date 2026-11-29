@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "common/totp.h"
 #include "src/client/chat_client_internal.h"
 
 using namespace river::client_detail;
@@ -45,6 +46,13 @@ const ChatClient::LineRoute ChatClient::kLineRoutes[] = {
     {LineMatch::Notice, "TIEMPO DE AUTENTICACION AGOTADO", "SERVER CLOSE NOTICE", &ChatClient::OnServerCloseNotice},
     {LineMatch::Notice, "LIMITE DE TRAFICO EXCEDIDO", "SERVER CLOSE NOTICE", &ChatClient::OnServerCloseNotice},
     {LineMatch::Notice, "CLAVE PUBLICA RECHAZADA", "KEY REJECTED", &ChatClient::OnKeyRejectedNotice},
+    {LineMatch::Notice, "2FA REQUIRED", "2FA REQUIRED", &ChatClient::OnTwoFactorRequiredNotice},
+    {LineMatch::Notice, "CODIGO 2FA INCORRECTO", "2FA WRONG CODE", &ChatClient::OnWrongTotpNotice},
+    {LineMatch::Prefix, "TOTP_SETUP:", "TOTP_SETUP", &ChatClient::OnTotpSetupLine},
+    {LineMatch::Prefix, "TOTP_BACKUP:", "TOTP_BACKUP", &ChatClient::OnTotpBackupLine},
+    {LineMatch::Prefix, "RESUME:", "RESUME", &ChatClient::OnResumeTokenLine},
+    {LineMatch::Notice, "2FA ACTIVADA", "2FA ON", &ChatClient::OnTwoFactorChangedNotice},
+    {LineMatch::Notice, "2FA DESACTIVADA", "2FA OFF", &ChatClient::OnTwoFactorChangedNotice},
 };
 
 ChatClient::LineFlow ChatClient::DispatchServerLine(const std::string& line) {
@@ -372,6 +380,95 @@ ChatClient::LineFlow ChatClient::OnServerCloseNotice(const std::string& line, co
 
 ChatClient::LineFlow ChatClient::OnKeyRejectedNotice(const std::string& line, const std::string&) {
     state_.SetLastError(UiText("The server rejected the public key.", "El servidor rechazo la clave publica."));
+    state_.AddSystemLog(line);
+    return LineFlow::Continue;
+}
+
+// ---- Two-factor authentication -------------------------------------------------
+
+ChatClient::LineFlow ChatClient::OnTwoFactorRequiredNotice(const std::string&, const std::string&) {
+    if (!authVerified_.load()) return RejectUnprovenServer();
+    // Automatic reconnect: answer with the single-use resume token once.
+    std::string token;
+    {
+        std::lock_guard<std::mutex> lock(reloginMutex_);
+        if (!resumeAttempted_ && !resumeToken_.empty()) {
+            token = resumeToken_;
+            WipeString(resumeToken_);
+            resumeAttempted_ = true;
+        }
+    }
+    if (!token.empty()) {
+        AppendClientLog("ReceiveLoop 2FA resume");
+        const bool sent = SendRawLine("[AUTH_TOTP]:resume:" + token + "\n") >= 0;
+        WipeString(token);
+        if (sent) return LineFlow::Continue;
+    }
+    state_.SetAuthActionPending(false);
+    state_.SetConnectionState(ConnState::TWO_FACTOR_REQUIRED);
+    state_.SetStatusDetail(UiText("Enter the 6-digit code from your authenticator app.",
+                                  "Escribe el codigo de 6 digitos de tu app de autenticacion."));
+    state_.ClearLastError();
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnWrongTotpNotice(const std::string& line, const std::string&) {
+    if (state_.IsAuthenticated()) {
+        // /2fa on confirm or /2fa off with a wrong code.
+        state_.AddSystemLog(line);
+        state_.SetLastError(UiText("Incorrect 2FA code.", "Codigo 2FA incorrecto."));
+        return LineFlow::Continue;
+    }
+    state_.SetAuthActionPending(false);
+    state_.SetConnectionState(ConnState::TWO_FACTOR_REQUIRED);
+    state_.SetStatusDetail(UiText("Enter the 6-digit code from your authenticator app.",
+                                  "Escribe el codigo de 6 digitos de tu app de autenticacion."));
+    state_.SetLastError(UiText("Incorrect or expired code. Try again.", "Codigo incorrecto o caducado. Intentalo de nuevo."));
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnTotpSetupLine(const std::string&, const std::string& rest) {
+    std::string secret;
+    if (!river::totp::Base32Decode(rest, secret) || secret.size() < 10) return LineFlow::Continue;
+    TwoFactorSetup setup;
+    setup.active = true;
+    setup.secretBase32 = rest;
+    setup.provisioningUri = river::totp::ProvisioningUri("TheRiver", CurrentUser(), rest);
+    state_.SetTwoFactorSetup(setup);
+    WipeString(secret);
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnTotpBackupLine(const std::string&, const std::string& rest) {
+    TwoFactorSetup setup = state_.GetTwoFactorSetup();
+    setup.active = true;
+    setup.backupCodes.clear();
+    std::size_t start = 0;
+    while (start <= rest.size() && setup.backupCodes.size() < 16) {
+        std::size_t comma = rest.find(',', start);
+        if (comma == std::string::npos) comma = rest.size();
+        if (comma > start) setup.backupCodes.push_back(rest.substr(start, comma - start));
+        start = comma + 1;
+    }
+    WipeString(setup.secretBase32);
+    setup.provisioningUri.clear();
+    state_.SetTwoFactorSetup(setup);
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnResumeTokenLine(const std::string&, const std::string& rest) {
+    if (rest.empty() || rest.size() > 128) return LineFlow::Continue;
+    std::lock_guard<std::mutex> lock(reloginMutex_);
+    resumeToken_ = rest;
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnTwoFactorChangedNotice(const std::string& line, const std::string&) {
+    if (line.find("DESACTIVADA") != std::string::npos) {
+        std::lock_guard<std::mutex> lock(reloginMutex_);
+        WipeString(resumeToken_);
+    }
+    state_.ClearLastError();
     state_.AddSystemLog(line);
     return LineFlow::Continue;
 }

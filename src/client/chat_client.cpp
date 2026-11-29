@@ -45,7 +45,10 @@ void ChatClient::Stop() {
 }
 
 void ChatClient::Logout() {
+    // Tell the server first so this device's 2FA resume token is revoked.
+    if (authVerified_.load()) SendRawLine("[LOGOUT]\n");
     ForgetSessionCredentials();
+    state_.ClearTwoFactorSetup();
     QueueAutoLogin("", "");
     {
         std::lock_guard<std::mutex> lock(reloginMutex_);
@@ -76,6 +79,7 @@ void ChatClient::ForgetSessionCredentials() {
     std::lock_guard<std::mutex> lock(reloginMutex_);
     WipeString(rememberedUser_);
     WipeString(rememberedPass_);
+    WipeString(resumeToken_);
 }
 
 bool ChatClient::ConsumeRememberedCredentials(std::string& user, std::string& pass) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 #include <utility>
 
 #include "client/attachment_types.h"
@@ -34,7 +35,17 @@ enum class ConnState {
     FIRST_LOGIN_REQUIRED,
     UPDATING_CREDENTIALS,
     RECONNECTING,
-    AUTHENTICATED
+    AUTHENTICATED,
+    TWO_FACTOR_REQUIRED  // AUTH_OK verified, waiting for the user's 6-digit code
+};
+
+// /2fa on in progress: shown as a QR until confirmed, then the one-time backup
+// codes until the user closes the dialog.
+struct TwoFactorSetup {
+    bool active = false;
+    std::string secretBase32;
+    std::string provisioningUri;
+    std::vector<std::string> backupCodes;  // non-empty once confirmed
 };
 
 struct LogEntry {

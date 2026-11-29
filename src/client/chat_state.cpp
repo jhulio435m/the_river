@@ -285,3 +285,18 @@ int ChatState::ActiveUserCount() const {
     std::lock_guard<std::mutex> usersLock(usersMutex_);
     return static_cast<int>(activeUsers_.size());
 }
+
+TwoFactorSetup ChatState::GetTwoFactorSetup() const {
+    std::lock_guard<std::mutex> lock(uiStateMutex_);
+    return twoFactorSetup_;
+}
+
+void ChatState::SetTwoFactorSetup(const TwoFactorSetup& setup) {
+    std::lock_guard<std::mutex> lock(uiStateMutex_);
+    twoFactorSetup_ = setup;
+}
+
+void ChatState::ClearTwoFactorSetup() {
+    std::lock_guard<std::mutex> lock(uiStateMutex_);
+    twoFactorSetup_ = TwoFactorSetup{};
+}

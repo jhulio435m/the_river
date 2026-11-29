@@ -34,6 +34,9 @@ target_include_directories(imgui PUBLIC
 )
 target_compile_options(imgui PRIVATE ${GLFW3_CFLAGS_OTHER} ${OPENGL_GL_CFLAGS_OTHER})
 
+add_library(qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
+target_include_directories(qrcodegen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen)
+
 # ---- Shared code: net, Tor, crypto, protocol ----------------------------------
 
 add_library(river_common STATIC
@@ -131,6 +134,7 @@ target_link_directories(river_client_core PUBLIC
 target_link_libraries(river_client_core PUBLIC
     river_common
     imgui
+    qrcodegen
     ${GLFW3_LIBRARIES}
     ${OPENGL_GL_LIBRARIES}
     ${CMAKE_DL_LIBS}

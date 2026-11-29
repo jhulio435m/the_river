@@ -76,6 +76,10 @@ public:
     std::vector<std::string> SnapshotActiveUsers() const;
     int ActiveUserCount() const;
 
+    TwoFactorSetup GetTwoFactorSetup() const;
+    void SetTwoFactorSetup(const TwoFactorSetup& setup);
+    void ClearTwoFactorSetup();
+
 private:
     std::string GetTimestamp() const;
     static std::string FormatTimestamp(long long unixTs);
@@ -93,6 +97,7 @@ private:
     UiText lastError_;
     std::string currentIdentity_;
     std::string lastPrivatePeer_;
+    TwoFactorSetup twoFactorSetup_;
 
     mutable std::mutex chatMutex_;
     std::deque<LogEntry> chatLogs_;

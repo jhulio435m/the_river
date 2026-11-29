@@ -17,6 +17,7 @@
 #include "client/command_processor.h"
 #include "client/file_picker.h"
 #include "client/image_preview.h"
+#include "qrcodegen.hpp"
 
 namespace {
 
@@ -208,6 +209,7 @@ const char* UiStatusLabelForLanguage(ConnState state, bool spanish) {
         case ConnState::UPDATING_CREDENTIALS: return "ACTUALIZANDO";
         case ConnState::RECONNECTING: return "RECONECTANDO";
         case ConnState::AUTHENTICATED: return "SEGURO";
+        case ConnState::TWO_FACTOR_REQUIRED: return "SEGUNDO FACTOR";
     }
     return "DESCONOCIDO";
 }
@@ -353,6 +355,136 @@ void RenderLoginScreen(ChatClient& client,
     DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
     DrawErrorBanner(lastError);
     ImGui::EndChild();
+}
+
+void RenderTwoFactorScreen(ChatClient& client,
+                           ChatState& state,
+                           ClientUiState& uiState,
+                           float width,
+                           float height,
+                           ConnState connState,
+                           const UiPalette& palette) {
+    const std::string statusDetail = state.StatusDetail(uiState.spanishUi);
+    const std::string lastError = state.LastError(uiState.spanishUi);
+    const bool pending = state.IsAuthActionPending();
+    const bool compactLayout = IsCompactLayout(width);
+    const float panelWidth = ClampPanelWidth(width, 440.0f);
+    const float buttonHeight = compactLayout ? 48.0f : 40.0f;
+
+    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - 160.0f));
+    ImGui::BeginChild("##TwoFactorPanel", ImVec2(panelWidth, 320), true);
+    ImGui::TextColored(palette.bbsMagenta, "%s",
+                       Tr(uiState, "SECOND FACTOR // VERIFICATION", "SEGUNDO FACTOR // VERIFICACION"));
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s",
+                       uiState.totpUseBackup
+                           ? Tr(uiState, "Type one of your backup codes (xxxxx-xxxxx). Each works once.",
+                                "Escribe uno de tus codigos de respaldo (xxxxx-xxxxx). Cada uno sirve una vez.")
+                           : Tr(uiState, "Open your authenticator app and type the 6-digit code for The River.",
+                                "Abre tu app de autenticacion y escribe el codigo de 6 digitos de The River."));
+    ImGui::Spacing();
+    ImGui::Text("%s", Tr(uiState, "CODE :", "CODIGO:"));
+    ImGui::SameLine();
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    bool submit = ImGui::InputText("##TOTP", uiState.totpCode, sizeof(uiState.totpCode),
+                                   ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+    ImGui::Checkbox(Tr(uiState, "Use a backup code", "Usar un codigo de respaldo"), &uiState.totpUseBackup);
+    ImGui::Spacing();
+
+    const std::string code = TrimCopy(uiState.totpCode);
+    const bool canSubmit = !code.empty() && !pending;
+    if (!canSubmit) ImGui::BeginDisabled();
+    if (ImGui::Button(Tr(uiState, "VERIFY", "VERIFICAR"), ImVec2(-1, buttonHeight))) submit = true;
+    if (!canSubmit) ImGui::EndDisabled();
+    if (submit && canSubmit) {
+        client.SendTotpCode(code, uiState.totpUseBackup);
+        std::memset(uiState.totpCode, 0, sizeof(uiState.totpCode));
+    }
+    if (ImGui::Button(Tr(uiState, "Cancel", "Cancelar"), ImVec2(-1, 0))) client.Logout();
+
+    ImGui::Spacing();
+    DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
+    DrawErrorBanner(lastError);
+    ImGui::EndChild();
+}
+
+// Draws `text` as a QR code (black modules on a white quiet zone) at the cursor.
+void DrawQrCode(const std::string& text, float maxSide) {
+    qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const int modules = qr.getSize();
+    const int quiet = 4;  // modules of white border, required by scanners
+    const float cell = std::floor(maxSide / static_cast<float>(modules + 2 * quiet));
+    const float side = cell * static_cast<float>(modules + 2 * quiet);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, ImVec2(origin.x + side, origin.y + side), IM_COL32(255, 255, 255, 255));
+    for (int y = 0; y < modules; ++y) {
+        for (int x = 0; x < modules; ++x) {
+            if (!qr.getModule(x, y)) continue;
+            const ImVec2 a(origin.x + (x + quiet) * cell, origin.y + (y + quiet) * cell);
+            draw->AddRectFilled(a, ImVec2(a.x + cell, a.y + cell), IM_COL32(0, 0, 0, 255));
+        }
+    }
+    ImGui::Dummy(ImVec2(side, side));
+}
+
+void RenderTwoFactorSetupModal(ChatClient& client, ChatState& state, ClientUiState& uiState) {
+    const TwoFactorSetup setup = state.GetTwoFactorSetup();
+    if (!setup.active) return;
+    if (!ImGui::IsPopupOpen("##TwoFactorSetup")) ImGui::OpenPopup("##TwoFactorSetup");
+    bool keepOpen = true;
+    if (ImGui::BeginPopupModal("##TwoFactorSetup", &keepOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (setup.backupCodes.empty()) {
+            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.45f, 1.0f), "%s",
+                               Tr(uiState, "ENABLE TWO-FACTOR AUTHENTICATION", "ACTIVAR AUTENTICACION EN DOS PASOS"));
+            ImGui::Separator();
+            ImGui::TextWrapped("%s", Tr(uiState,
+                                        "1. Scan this code with Aegis, 2FAS, Google Authenticator or Authy.",
+                                        "1. Escanea este codigo con Aegis, 2FAS, Google Authenticator o Authy."));
+            const ImVec2 display = ImGui::GetIO().DisplaySize;
+            DrawQrCode(setup.provisioningUri, std::min(280.0f, std::min(display.x, display.y) * 0.45f));
+            ImGui::TextWrapped("%s", Tr(uiState, "Or type this key by hand:", "O escribe esta clave a mano:"));
+            ImGui::TextColored(ImVec4(0.99f, 0.85f, 0.20f, 1.0f), "%s", setup.secretBase32.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton(Tr(uiState, "Copy", "Copiar"))) ImGui::SetClipboardText(setup.secretBase32.c_str());
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", Tr(uiState, "2. Type the 6-digit code the app shows:",
+                                        "2. Escribe el codigo de 6 digitos que muestra la app:"));
+            bool confirm = ImGui::InputText("##TOTP_CONFIRM", uiState.totpConfirm, sizeof(uiState.totpConfirm),
+                                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsDecimal);
+            ImGui::SameLine();
+            confirm |= ImGui::Button(Tr(uiState, "Confirm", "Confirmar"));
+            if (confirm && std::strlen(uiState.totpConfirm) == 6) {
+                client.ConfirmTotpSetup(uiState.totpConfirm);
+                std::memset(uiState.totpConfirm, 0, sizeof(uiState.totpConfirm));
+            }
+            const std::string lastError = state.LastError(uiState.spanishUi);
+            if (!lastError.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.32f, 1.0f), "%s", lastError.c_str());
+        } else {
+            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.45f, 1.0f), "%s",
+                               Tr(uiState, "2FA ENABLED // BACKUP CODES", "2FA ACTIVADA // CODIGOS DE RESPALDO"));
+            ImGui::Separator();
+            ImGui::TextWrapped("%s", Tr(uiState,
+                                        "Save these codes somewhere safe. Each one logs you in once if you lose your phone. "
+                                        "They are not shown again.",
+                                        "Guarda estos codigos en un lugar seguro. Cada uno te deja entrar una vez si pierdes el "
+                                        "celular. No se vuelven a mostrar."));
+            std::string all;
+            for (const std::string& code : setup.backupCodes) {
+                ImGui::TextColored(ImVec4(0.99f, 0.85f, 0.20f, 1.0f), "  %s", code.c_str());
+                all += code + "\n";
+            }
+            if (ImGui::Button(Tr(uiState, "Copy all", "Copiar todos"))) ImGui::SetClipboardText(all.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(Tr(uiState, "I saved them", "Ya los guarde"))) keepOpen = false;
+        }
+        ImGui::EndPopup();
+    }
+    if (!keepOpen) {
+        state.ClearTwoFactorSetup();
+        std::memset(uiState.totpConfirm, 0, sizeof(uiState.totpConfirm));
+    }
 }
 
 bool RenderAttachmentLine(const LogEntry& entry, bool isMe, const UiPalette& palette) {
@@ -714,6 +846,7 @@ const char* UiStatusLabel(ConnState state) {
         case ConnState::UPDATING_CREDENTIALS: return "ACTUALIZANDO";
         case ConnState::RECONNECTING: return "RECONECTANDO";
         case ConnState::AUTHENTICATED: return "SECURE";
+        case ConnState::TWO_FACTOR_REQUIRED: return "SECOND FACTOR";
     }
     return "UNKNOWN";
 }
@@ -728,6 +861,7 @@ ImVec4 UiStatusColor(ConnState state) {
         case ConnState::UPDATING_CREDENTIALS: return ImVec4(0.96f, 0.72f, 0.28f, 1.0f);
         case ConnState::RECONNECTING: return ImVec4(0.65f, 0.82f, 1.0f, 1.0f);
         case ConnState::AUTHENTICATED: return ImVec4(0.00f, 1.00f, 0.45f, 1.0f);
+        case ConnState::TWO_FACTOR_REQUIRED: return ImVec4(0.99f, 0.85f, 0.20f, 1.0f);
     }
     return ImVec4(1, 1, 1, 1);
 }
@@ -797,6 +931,8 @@ void RenderUnauthenticatedUi(ChatClient& client,
 
     if (isConnecting) {
         RenderConnectionScreen(state, uiState, width, height, connState, palette);
+    } else if (connState == ConnState::TWO_FACTOR_REQUIRED) {
+        RenderTwoFactorScreen(client, state, uiState, width, height, connState, palette);
     } else if (mustChangeCredentials) {
         RenderCredentialChangeScreen(client, state, uiState, width, height, connState, palette);
     } else {
@@ -978,6 +1114,7 @@ void RenderAuthenticatedUi(ChatClient& client,
 
     RenderAttachPickerModal(client, state, uiState);
     RenderAttachmentModal(client, state, uiState);
+    RenderTwoFactorSetupModal(client, state, uiState);
 }
 
 void RenderFooterBar(float width, float height) {

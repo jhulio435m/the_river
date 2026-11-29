@@ -12,6 +12,10 @@ struct ClientUiState {
     char newUser[32] = "";
     char newPass[32] = "";
     char attachPath[1024] = "";
+    // Two-factor authentication: login code and the /2fa on confirmation code.
+    char totpCode[32] = "";
+    bool totpUseBackup = false;
+    char totpConfirm[16] = "";
     bool spanishUi = false;
     bool autoScroll = true;
     bool usersPanelOpen = false;

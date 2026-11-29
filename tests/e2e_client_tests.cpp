@@ -38,6 +38,7 @@
 #include "common/e2e_crypto.h"
 #include "common/net_platform.h"
 #include "common/scram.h"
+#include "common/totp.h"
 #include "e2e_support.h"
 
 namespace b64 = river::base64;
@@ -82,6 +83,14 @@ int RunDriver() {
             std::istringstream r(rest);
             r >> u >> p;
             std::cout << "RET|" << client.SendFirstLoginChange(u, p) << "|err=" << st.LastError() << "\n";
+        } else if (op == "totp" || op == "backup") {
+            std::cout << "RET|" << client.SendTotpCode(rest, op == "backup") << "\n";
+        } else if (op == "2fa-setup") {  // what the /2fa on dialog shows
+            const TwoFactorSetup t = st.GetTwoFactorSetup();
+            std::cout << "RET|" << t.active << "|" << t.secretBase32 << "|" << t.provisioningUri
+                      << "|backups=" << t.backupCodes.size() << "\n";
+        } else if (op == "2fa-confirm") {
+            std::cout << "RET|" << client.ConfirmTotpSetup(rest) << "\n";
         } else if (op == "cmd") {
             ProcessLocalCommand(client, st, st.CurrentIdentity(), rest);
         } else if (op == "offer") {
@@ -650,6 +659,63 @@ void RunFakeTests() {
         d.Quit();
         CloseFd(c);
         CloseFd(c2);
+    }
+    const auto isTwoFactorState = [](const std::string& l) {
+        return Contains(l, "STATE|conn=" + std::to_string(static_cast<int>(ConnState::TWO_FACTOR_REQUIRED)) + "|");
+    };
+    {  // F7: two-factor login, backup code, resume token on reconnect
+        FakeListener fake;
+        Driver d("f7", Hwid(7));
+        int c = fake.Accept();
+        d.Cmd("login alice CorrectHorse123");
+        const std::string am = FakeHandshake(c, cred, "alice", "F7");
+        SendText(c, "AUTH_OK:" + ServerSigB64(cred, am));
+        SendText(c, "SYSTEM: 2FA REQUIRED.");
+        CHECK(d.WaitState(isTwoFactorState), "F7 2FA REQUIRED -> TWO_FACTOR_REQUIRED screen");
+        CHECK(RecvText(c, 800).empty(), "F7 nothing sent until the user types a code (no resume token yet)");
+        d.Cmd("totp 123456");
+        std::string l = RecvText(c, 5000);
+        CHECK(l == "[AUTH_TOTP]:123456", "F7 code sent as [AUTH_TOTP]:<code> (" + l + ")");
+        SendText(c, "SYSTEM: CODIGO 2FA INCORRECTO.");
+        CHECK(d.WaitState([&](const std::string& s2) { return isTwoFactorState(s2) && Contains(s2, "Codigo incorrecto"); }),
+              "F7 wrong code keeps the 2FA screen with an error");
+        d.Cmd("backup abcde-fghjk");
+        l = RecvText(c, 5000);
+        CHECK(l == "[AUTH_TOTP]:backup:abcde-fghjk", "F7 backup code sent with the backup: prefix (" + l + ")");
+        SendText(c, "RESUME:resume-token-1");
+        SendText(c, "SYSTEM: ACCESO CONCEDIDO.");
+        SendText(c, "SESSION:1");
+        CHECK(d.WaitAuth(), "F7 authenticated after the second factor");
+        // Link drops: the automatic re-login answers 2FA REQUIRED with the token.
+        CloseFd(c);
+        int c2 = fake.Accept(10000);
+        CHECK(c2 >= 0, "F7 client reconnects after the link drops");
+        if (c2 >= 0) {
+            const std::string am2 = FakeHandshake(c2, cred, "alice", "F7 reconnect");
+            SendText(c2, "AUTH_OK:" + ServerSigB64(cred, am2));
+            SendText(c2, "SYSTEM: 2FA REQUIRED.");
+            l = RecvText(c2, 5000);
+            CHECK(l == "[AUTH_TOTP]:resume:resume-token-1", "F7 reconnect resumes with the token, no prompt (" + l + ")");
+            SendText(c2, "SYSTEM: CODIGO 2FA INCORRECTO.");
+            CHECK(d.WaitState(isTwoFactorState), "F7 rejected token -> the user is asked for a code");
+            l = RecvText(c2, 800);
+            CHECK(l.empty(), "F7 the used token is not sent again (" + l + ")");
+        }
+        d.Quit();
+        CloseFd(c2);
+    }
+    {  // F8: 2FA REQUIRED before a verified AUTH_OK (fake server phishing for codes)
+        FakeListener fake;
+        Driver d("f8", Hwid(8));
+        int c = fake.Accept();
+        d.Cmd("login alice CorrectHorse123");
+        FakeHandshake(c, cred, "alice", "F8");
+        SendText(c, "SYSTEM: 2FA REQUIRED.");
+        const std::string l = RecvText(c, 5000);
+        CHECK(l == "<EOF>", "F8 2FA REQUIRED without AUTH_OK -> client closes, never asks for a code (" + l + ")");
+        CHECK(!isTwoFactorState(d.State()), "F8 no 2FA screen for an unproven server");
+        d.Quit();
+        CloseFd(c);
     }
 }
 
@@ -1348,6 +1414,61 @@ void RunRealManySenders(int port) {
     if (e2e::g_failures == 0) e2e::RemoveTree(carolDir);
 }
 
+// Real client + real server: /2fa on with the QR data, then a new login that
+// needs the 6-digit code.
+void RunRealTwoFactor() {
+    Driver adm("admin2fa", Hwid(40));
+    adm.Cmd("login admin AdminPassword123");
+    CHECK(adm.WaitAuth(20000), "T admin login");
+    adm.Cmd("cmd /newuser");
+    std::string user;
+    for (int i = 0; i < 60 && user.empty(); ++i) {
+        adm.Cmd("dump");
+        SleepMs(150);
+        for (const auto& l : adm.Logs()) {
+            const std::size_t p = l.find("NUEVO USUARIO: ");
+            if (p != std::string::npos) user = l.substr(p + 15, l.find(' ', p + 15) - (p + 15));
+        }
+    }
+    CHECK(!user.empty(), "T /newuser");
+    if (user.empty()) return;
+    Driver d("dora", Hwid(41));
+    d.Cmd("login " + user + " InitialPass12345");
+    d.WaitState([](const std::string& l) { return Contains(l, "|conn=4|"); }, 20000);
+    d.Cmd("change dora DoraPassword123");
+    CHECK(d.WaitState([](const std::string& l) { return Contains(l, "|auth=1|") && Contains(l, "|id=dora|"); }, 30000),
+          "T dora authenticated");
+    d.Cmd("cmd /2fa on");
+    std::string secretB32, uri;
+    for (int i = 0; i < 50 && secretB32.empty(); ++i) {
+        SleepMs(100);
+        const auto f = Split(d.CmdRet("2fa-setup"), '|');
+        if (f.size() >= 5 && f[1] == "1" && !f[2].empty()) {
+            secretB32 = f[2];
+            uri = f[3];
+        }
+    }
+    CHECK(!secretB32.empty() && StartsWith(uri, "otpauth://totp/TheRiver:dora?secret=" + secretB32),
+          "T /2fa on shows the secret and the otpauth:// URI for the QR (" + uri + ")");
+    std::string secret;
+    river::totp::Base32Decode(secretB32, secret);
+    const auto codeAt = [&](int offset) {
+        return river::totp::CodeAt(secret, river::totp::StepAt(static_cast<std::int64_t>(time(nullptr))) + offset);
+    };
+    d.Cmd("2fa-confirm " + codeAt(0));
+    CHECK(d.WaitText("SYSTEM: 2FA ACTIVADA.", 8000), "T confirmation with the authenticator code enables 2FA");
+    CHECK(Contains(d.CmdRet("2fa-setup"), "|backups=8"), "T 8 backup codes shown once");
+    d.Cmd("cmd /logout");
+    SleepMs(500);
+    d.Cmd("login dora DoraPassword123");
+    CHECK(d.WaitState([](const std::string& l) {
+              return Contains(l, "STATE|conn=" + std::to_string(static_cast<int>(ConnState::TWO_FACTOR_REQUIRED)) + "|");
+          }, 20000),
+          "T after /logout a new login asks for the code (resume token revoked)");
+    d.Cmd("totp " + codeAt(1));
+    CHECK(d.WaitAuth(15000), "T the authenticator code completes the login");
+}
+
 void RunRealTests(const std::string& serverBin) {
     const std::string dir = e2e::MakeTempDir("river_e2e_client_srv_");
     const int port = e2e::FreePort();
@@ -1374,6 +1495,7 @@ void RunRealTests(const std::string& serverBin) {
     g_targetPort.store(port);
     if (up) RunRealScenario();
     if (up) RunRealManySenders(port);
+    if (up) RunRealTwoFactor();
     const int rc = e2e::TerminateChild(server.pid, 10000);
     CHECK(rc == 0, "R server exits 0 on SIGTERM (got " + std::to_string(rc) + ")");
     if (e2e::g_failures != 0) {
