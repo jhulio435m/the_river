@@ -261,12 +261,14 @@ void BeginAccessPanel(const char* id, float width, float height, float panelWidt
     ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, top));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 9.0f));
+    // Framed inputs here only: on black they are otherwise invisible.
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::BeginChild(id, ImVec2(panelWidth, 0.0f), kPanelFlags, ImGuiWindowFlags_NoScrollbar);
 }
 
 void EndAccessPanel() {
     ImGui::EndChild();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
 }
 
 void PanelTitle(const char* text, const ImVec4& color) {
@@ -459,7 +461,11 @@ void RenderTwoFactorSetupModal(ChatClient& client, ChatState& state, ClientUiSta
     if (!setup.active) return;
     if (!ImGui::IsPopupOpen("##TwoFactorSetup")) ImGui::OpenPopup("##TwoFactorSetup");
     bool keepOpen = true;
-    if (ImGui::BeginPopupModal("##TwoFactorSetup", &keepOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    const bool modalOpen = ImGui::BeginPopupModal("##TwoFactorSetup", &keepOpen, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar();
+    if (modalOpen) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         if (setup.backupCodes.empty()) {
             ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.45f, 1.0f), "%s",
                                Tr(uiState, "ENABLE TWO-FACTOR AUTHENTICATION", "ACTIVAR AUTENTICACION EN DOS PASOS"));
@@ -496,6 +502,7 @@ void RenderTwoFactorSetupModal(ChatClient& client, ChatState& state, ClientUiSta
             ImGui::SameLine();
             if (ImGui::Button(Tr(uiState, "I saved them", "Ya los guarde"))) keepOpen = false;
         }
+        ImGui::PopStyleVar();
         ImGui::EndPopup();
     }
     if (!keepOpen) {
@@ -953,13 +960,8 @@ void RenderHeaderBar(ChatState& state, ClientUiState& uiState, float width, cons
     const float headerHeight = HeaderHeightForWidth(width);
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(width, headerHeight), ImColor(palette.bbsBlue));
     ImGui::SetCursorPos(ImVec2(10, 6));
-    const bool online = state.IsAuthenticated() && state.GetConnectionState() == ConnState::AUTHENTICATED;
-    if (online) {
-        ImGui::Text("%s %d <%s>", Tr(uiState, "Active Users", "Usuarios activos"), state.ActiveUserCount(),
-                    Tr(uiState, "SECURE UPLINK", "ENLACE SEGURO"));
-    } else {
-        ImGui::TextUnformatted("THE RIVER");
-    }
+    ImGui::Text("%s %d <%s>", Tr(uiState, "Active Users", "Usuarios activos"), state.ActiveUserCount(),
+                Tr(uiState, "PRIVATE CHAT", "CHAT PRIVADO"));
     const std::string currentIdentity = state.CurrentIdentity();
 
     const float langButtonWidth = 48.0f;
@@ -989,16 +991,14 @@ void RenderHeaderBar(ChatState& state, ClientUiState& uiState, float width, cons
     ImGui::SetCursorPos(ImVec2(width - 380, 22));
     ImGui::TextColored(ImVec4(1, 1, 0, 1), "%s",
                        UiStatusLabelForLanguage(state.GetConnectionState(), uiState.spanishUi));
-    if (online) {
-        // Green "online" tag only once the session is really established.
-        ImGui::SameLine(0, 8);
-        const char* tag = Tr(uiState, "ONLINE", "EN LINEA");
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const ImVec2 size(ImGui::CalcTextSize(tag).x + 12.0f, ImGui::GetTextLineHeight() + 2.0f);
-        ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 140, 60, 255));
-        ImGui::SetCursorScreenPos(ImVec2(pos.x + 6.0f, pos.y + 1.0f));
-        ImGui::TextUnformatted(tag);
-    }
+    // The red tag of the film's MBSE BBS header.
+    ImGui::SameLine(0, 8);
+    const char* tag = Tr(uiState, "Busy", "Ocupado");
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::CalcTextSize(tag).x + 16.0f, ImGui::GetTextLineHeight() + 2.0f);
+    ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(204, 0, 0, 255));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + 8.0f, pos.y + 1.0f));
+    ImGui::TextUnformatted(tag);
 }
 
 void RenderUnauthenticatedUi(ChatClient& client,
@@ -1209,23 +1209,35 @@ void RenderFooterBar(float width, float height) {
     const float footerHeight = FooterHeightForWidth(width);
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0, height - footerHeight), ImVec2(width, height), ImColor(0.0f, 0.0f, 0.66f, 1.0f));
 
-    // Local time with its real UTC offset (it used to print a fixed "UTC 0200").
+    // The film's clock line ("20:22:28 2003 TZUTC 0200 Thu Aug 22 18:22:28
+    // 2003 UTC 0200"), with real values: local time and offset, then UTC.
     const std::time_t now = std::time(nullptr);
     const std::tm local = *std::localtime(&now);
-    char hms[16];
-    char date[32];
+    const std::tm utc = *std::gmtime(&now);
+    char localClock[24];
+    char utcClock[24];
+    char date[24];
     char offset[8];
-    std::strftime(hms, sizeof(hms), "%H:%M:%S", &local);
-    std::strftime(date, sizeof(date), compactLayout ? "%a %d %b" : "%a %d %b %Y", &local);
+    std::strftime(localClock, sizeof(localClock), "%H:%M:%S %Y", &local);
+    std::strftime(utcClock, sizeof(utcClock), "%H:%M:%S %Y", &utc);
+    std::strftime(date, sizeof(date), "%a %b %d", &local);
     std::strftime(offset, sizeof(offset), "%z", &local);
-    const std::string zone = std::string("UTC") + offset;
-    const std::string footer = std::string(hms) + "   " + date + (compactLayout ? "" : "   " + zone);
-    ImGui::SetCursorPos(ImVec2((width - ImGui::CalcTextSize(footer.c_str()).x) * 0.5f, height - 32));
-    ImGui::TextColored(ImVec4(0.6f, 1.0f, 1.0f, 1.0f), "%s", hms);
-    ImGui::SameLine(0, ImGui::CalcTextSize("   ").x);
-    ImGui::TextColored(ImVec4(0.9f, 1.0f, 0.6f, 1.0f), "%s", date);
-    if (!compactLayout) {
-        ImGui::SameLine(0, ImGui::CalcTextSize("   ").x);
-        ImGui::TextColored(ImVec4(0.6f, 1.0f, 1.0f, 0.8f), "%s", zone.c_str());
+    const char* zone = offset[0] == '+' ? offset + 1 : offset;  // the film prints "0200", not "+0200"
+    const ImVec4 cyanPale(0.6f, 1.0f, 1.0f, 1.0f);
+    const ImVec4 yellowPale(0.9f, 1.0f, 0.6f, 1.0f);
+    const std::string left = std::string(localClock) + " TZUTC " + zone;
+    const std::string right = std::string(utcClock) + " UTC 0000";
+    const std::string full = compactLayout ? std::string(date) + "  " + localClock : left + " " + date + " " + right;
+    ImGui::SetCursorPos(ImVec2((width - ImGui::CalcTextSize(full.c_str()).x) * 0.5f, height - 32));
+    if (compactLayout) {
+        ImGui::TextColored(yellowPale, "%s", date);
+        ImGui::SameLine();
+        ImGui::TextColored(cyanPale, " %s", localClock);
+    } else {
+        ImGui::TextColored(cyanPale, "%s", left.c_str());
+        ImGui::SameLine();
+        ImGui::TextColored(yellowPale, "%s", date);
+        ImGui::SameLine();
+        ImGui::TextColored(cyanPale, "%s", right.c_str());
     }
 }

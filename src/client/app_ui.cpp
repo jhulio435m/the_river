@@ -29,7 +29,7 @@ void ApplyEliteStyle() {
     s.ChildRounding = 0.0f;
     s.ItemSpacing = ImVec2(8, 5);
     s.FramePadding = ImVec2(8, 5);
-    s.FrameBorderSize = 1.0f;  // inputs and checkboxes need a visible edge on black
+    s.FrameBorderSize = 0.0f;  // flat BBS buttons; access panels add frames to their inputs
     s.DisabledAlpha = 0.45f;
 
     /* OLD CINEMATIC STYLE - Commented out
