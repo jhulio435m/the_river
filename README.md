@@ -8,9 +8,19 @@ Current builds speak **protocol v2** (`the_river_cpp/docs/PROTOCOL_V2.md`): SCRA
 
 ## Layout
 
-- `the_river_cpp/src/client/`: GUI client, chat state, attachments, and platform adapters.
-- `the_river_cpp/src/server/`: chat server and user repository.
-- `the_river_cpp/src/common/`: shared runtime config, Tor connection, base64, and security helpers.
+- `the_river_cpp/src/common/`: shared runtime config, Tor connection, crypto (SCRAM, E2E), base64.
+  - `src/common/protocol/`: the v2 wire format, shared by server, client and admin console: field helpers (`wire`) and one parser/builder per message (`messages`).
+- `the_river_cpp/src/server/`: chat server.
+  - `chat_server.cpp`: accept loop, outbound queues, heartbeat, broadcast.
+  - `server_session.cpp`: per-connection read loop, rate limits and `kCommandRoutes` (command prefix -> handler, with the connection state it requires).
+  - `handlers/`: one file per feature: `auth_handlers`, `messaging_handlers` (room, PM2/PMX, keys), `attachment_handlers`, `admin_commands` (`kAdminRoutes`).
+  - `user_repository.cpp`: SQLite store.
+- `the_river_cpp/src/client/`: GUI client.
+  - `chat_client.cpp`: connection lifecycle and receive loop; `chat_client_lines.cpp` routes each server line (`kLineRoutes`) to its handler.
+  - `chat_client_auth`, `chat_client_keys`, `chat_client_private`, `chat_client_attachments`: one file per feature.
+  - `chat_state`, `ui_sections`, `app_ui`: UI state and ImGui screens; `ui_*` / `file_picker_*` / `image_preview_*`: platform adapters.
+
+Dependencies only point down: UI -> client features -> protocol -> common (net, Tor, crypto). Adding a protocol command means: a parser in `common/protocol/messages`, a handler in the matching `handlers/` (server) or `chat_client_*` (client) file, and one row in the routing table.
 - `the_river_cpp/include/`: public headers for the C++ components.
 - `the_river_cpp/scripts/`: platform helper scripts.
 - `the_river_cpp/PRIVACY_SETUP.md`: required private environment variables.

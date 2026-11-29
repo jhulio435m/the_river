@@ -126,7 +126,9 @@ jobs:
           clang-tidy
           -p build
           the_river_cpp/src/common/*.cpp
+          the_river_cpp/src/common/protocol/*.cpp
           the_river_cpp/src/server/*.cpp
+          the_river_cpp/src/server/handlers/*.cpp
           the_river_cpp/server.cpp
 
   build-windows:

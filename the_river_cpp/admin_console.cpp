@@ -1,4 +1,5 @@
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -14,6 +15,7 @@
 
 #include "client/terminal_sanitize.h"
 #include "common/base64.h"
+#include "common/protocol/wire.h"
 #include "common/scram.h"
 #include "common/security_utils.h"
 #include "common/shared_config.h"
@@ -58,20 +60,17 @@ void BootAnimation() {
     std::cout << "\033[0m\n";
 }
 
+// The receiver thread answers PING while the main thread sends commands; a
+// frame is written in more than one send(), so sends must not interleave.
+std::mutex gSendMutex;
+
 void SendAdminLine(SocketHandle sock, const std::string& msg) {
+    std::lock_guard<std::mutex> lock(gSendMutex);
     ::SendLine(sock, msg);
 }
 
 bool ReadProtocolLine(SocketHandle sock, std::string& line) {
     return RecvTextFrame(sock, line, 65536);
-}
-
-std::vector<std::string> SplitWhitespace(const std::string& input) {
-    std::stringstream ss(input);
-    std::vector<std::string> parts;
-    std::string part;
-    while (ss >> part) parts.push_back(part);
-    return parts;
 }
 
 // Everything printed from the network goes through Safe(): no terminal escape
@@ -391,7 +390,7 @@ int main() {
             continue;
         }
 
-        std::vector<std::string> parts = SplitWhitespace(input);
+        std::vector<std::string> parts = river::protocol::SplitWhitespace(input);
         if (!parts.empty() && (parts[0] == "/msg" || parts[0] == "/pm" || parts[0] == "/w" || parts[0] == "/r")) {
             std::cout << "\033[1;33mLos mensajes privados van cifrados de extremo a extremo y requieren el cliente "
                          "grafico (la consola no tiene clave de identidad). Mensaje no enviado.\033[0m"
@@ -420,7 +419,9 @@ int main() {
 #else
     shutdown(adminSocket, SHUT_RDWR);
 #endif
-    CloseSocketHandle(adminSocket);
+    // Join before closing: the receiver may still be inside recv() on this
+    // descriptor, which must not be reused while it runs.
     if (receiver.joinable()) receiver.join();
+    CloseSocketHandle(adminSocket);
     return 0;
 }
