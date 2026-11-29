@@ -1,32 +1,24 @@
-# Demo recordings (real screen captures)
+# Demo recordings
 
-These scripts record the short clips shown in the "Demo real" section of the
-website (`site/media/`). Everything on screen is the real software running —
-`the_river_server`, `the_river_admin` and two `the_river_client` GUI windows —
-driven with simulated keystrokes and mouse clicks. Nothing is mocked up or
-edited afterwards: the capture is only cropped to the windows and compressed.
+These scripts record the clips in the "Demo real" section of the website (`site/media/`). What you see is the real software: `the_river_server`, `the_river_admin` and two `the_river_client` windows, driven by simulated keystrokes and clicks. The capture is cropped to the windows and compressed, and nothing else is edited.
 
 | File | Purpose |
 | --- | --- |
-| `record_demo.sh` | Orchestrates everything: Xvfb, server, shim, accounts, clients, xdotool choreography, ffmpeg capture and encoding. Cleans up every process on exit (trap). |
-| `socks_shim.py` | Minimal SOCKS5 proxy standing in for Tor: accepts the client's `CONNECT <x>.onion:80` and pipes it to the local server (same technique as `tests/e2e_client_tests.cpp`). `--delay` adds latency before the reply so the client's real "NEGOCIANDO TOR" screen is visible; payload is never touched. |
-| `create_users.py` | Tiny protocol-v2 client (TRV1 frames + SCRAM-SHA-256, `docs/PROTOCOL_V2.md`): `create` logs in as admin and runs `/newuser`; `first-login` does the mandatory `[CHANGE2]` for an account. Used to prepare bob off camera. |
+| `record_demo.sh` | Runs everything: Xvfb, server, shim, accounts, clients, the xdotool sequence, ffmpeg capture and encoding. A trap kills every process on exit. |
+| `socks_shim.py` | Minimal SOCKS5 proxy in place of Tor. It accepts the client's `CONNECT <x>.onion:80` and pipes it to the local server, the same way `tests/e2e_client_tests.cpp` does. `--delay` waits before replying so the client's "NEGOCIANDO TOR" screen is visible. The payload is never touched. |
+| `create_users.py` | Small protocol v2 client (TRV1 frames + SCRAM-SHA-256, see `docs/PROTOCOL_V2.md`). `create` logs in as admin and runs `/newuser`; `first-login` does the mandatory `[CHANGE2]` for an account. Used to prepare bob off camera. |
 | `locate.py` | Reads a screenshot of bob's window to find the newest chat line and the first button of a dialog, so clicks don't depend on hard-coded line counts. |
 
 ## Requirements
 
-- A build of the three binaries (the script can do it with `--build`; default
-  build dir `/tmp/demo_build`, override with `BUILD_DIR`).
-- Linux with: `Xvfb`, `xdotool`, `xclip`, `ffmpeg` (libx264 + libvpx-vp9), `xterm`,
-  `script` (util-linux), `zenity` (the client's Linux file picker), `python3`
-  with Pillow, and a monospace font (DejaVu Sans Mono, `fonts-dejavu-core`).
-  On Debian/Ubuntu:
+- The three binaries. `--build` builds them into `BUILD_DIR` (default `/tmp/demo_build`).
+- Linux with `Xvfb`, `xdotool`, `xclip`, `ffmpeg` (libx264 and libvpx-vp9), `xterm`, `script` (util-linux), `zenity` (the client's Linux file picker), `python3` with Pillow, and a monospace font (DejaVu Sans Mono). On Debian/Ubuntu:
 
   ```bash
   sudo apt-get install -y xvfb xdotool xclip ffmpeg xterm zenity fonts-dejavu-core python3-pil
   ```
 
-- OpenGL via Mesa (the script sets `LIBGL_ALWAYS_SOFTWARE=1`, llvmpipe).
+- OpenGL through Mesa. The script sets `LIBGL_ALWAYS_SOFTWARE=1` (llvmpipe).
 
 No Tor, network access or real secrets are needed.
 
@@ -34,39 +26,25 @@ No Tor, network access or real secrets are needed.
 
 ```bash
 cd the_river
-scripts/demo/record_demo.sh --build          # build, record, write site/media/*
-scripts/demo/record_demo.sh --out /tmp/clips # write elsewhere
-scripts/demo/record_demo.sh --keep-work      # keep raw captures, logs and DBs
+THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --build   # build, record, write site/media/*
+THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --out /tmp/clips
+THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --keep-work   # keep raw captures, logs and DBs
 ```
 
-Environment knobs: `DISPLAY_NUM` (default `:77`), `TYPE_DELAY` ms per typed
-character (default 75), `SHIM_DELAY` seconds of simulated circuit latency
-(default 2.0). A run takes about 3–4 minutes; failures stop the script (it
-prints which step failed) and still clean up.
+The server now refuses admin commands until the admin enables 2FA. The script does not set that up and does not set `THE_RIVER_ADMIN_2FA` either. The server inherits the variable from your shell, so export `THE_RIVER_ADMIN_2FA=optional` as above, or `/newuser` is refused.
+
+Other settings: `DISPLAY_NUM` (default `:77`), `TYPE_DELAY` in ms per typed character (default 75), and `SHIM_DELAY`, the simulated circuit latency in seconds (default 2.0). A run takes about 3 to 4 minutes. If a step fails, the script prints which one and still cleans up.
 
 ## What a run does
 
-1. Starts Xvfb (1920x1080), a fresh `the_river_server` in a temp dir with a
-   random 40-char `THE_RIVER_AES_KEY` (never printed or shown), a demo admin
-   bootstrap password and no `THE_RIVER_NEW_USER_PASSWORD` (so `/newuser`
-   produces a random one-time key), and the SOCKS5 shim. Clients get
-   `THE_RIVER_ONION=<dummy 56-char>.onion` and `THE_RIVER_TOR_PROXY_PORT=<shim>`
-   (with a non-default proxy port the client does not try to start Tor).
-2. Creates bob's account and completes its first login with `create_users.py`
-   (off camera). Each client runs in its own working directory and `HOME`, with
-   a fixed `THE_RIVER_MACHINE_ID`, so the HWID binding is consistent.
+1. Starts Xvfb (1920x1080), the SOCKS5 shim, and a fresh `the_river_server` in a temporary directory. The server gets a random 40-character `THE_RIVER_AES_KEY` (never printed), a demo admin bootstrap password and no `THE_RIVER_NEW_USER_PASSWORD`, so `/newuser` produces a random one-time password. Clients get `THE_RIVER_ONION=<dummy 56-char>.onion` and `THE_RIVER_TOR_PROXY_PORT=<shim>`, and with a non-default proxy port the client does not try to start Tor.
+2. Creates bob's account and completes its first login with `create_users.py`, off camera. Each client runs in its own working directory and `HOME` with a fixed `THE_RIVER_MACHINE_ID`, so each has its own device key and a stable HWID.
 3. Records, in order:
-   - `admin` — `the_river_admin` in xterm: login, `/newuser` (alice's account
-     and its one-time key), `/accounts`.
-   - `login` — alice's client: connection screen, ES button, login with the
-     one-time key read from the admin console output, first-access change to
-     `alice`, first message.
-   - `chat` — two 800x620 windows side by side: room messages, `Tab`
-     nickname completion, `Up` history recall and edit.
-   - `private` — `/fingerprint bob` and `/fingerprint`, `/msg bob ...`, `/r ...`.
-   - `attachment` — alice: Attach → zenity (path pasted into the location entry) → `rio.png` (a Mandelbrot image
-     generated by ffmpeg); bob: double-click the `[IMG]` line → Previsualizar.
-   Between clips both clients run `/clear` off camera so every clip starts
-   with an empty feed.
-4. Encodes each capture to H.264 MP4 (CRF 28, yuv420p, 30 fps, faststart),
-   VP9 WebM and a JPEG poster taken ~1 s before the end.
+   - `admin`: `the_river_admin` in xterm: login, `/newuser` (alice's account and its one-time password), `/accounts`.
+   - `login`: alice's client: connection screen, ES button, login with the one-time password read from the admin console, first-access change to `alice`, first message.
+   - `chat`: two 800x620 windows side by side: room messages, Tab nickname completion, Up history recall and edit.
+   - `private`: `/fingerprint bob` and `/fingerprint`, `/msg bob ...`, `/r ...`.
+   - `attachment`: alice attaches `rio.png` (a Mandelbrot image generated by ffmpeg) through zenity, pasting the path into the location field. Bob double-clicks the `[IMG]` line and picks Previsualizar.
+
+   Between clips both clients run `/clear` off camera, so every clip starts with an empty feed.
+4. Encodes each capture as H.264 MP4 (CRF 28, yuv420p, 30 fps, faststart), VP9 WebM and a JPEG poster taken about 1 s before the end.

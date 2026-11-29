@@ -1,7 +1,7 @@
-# The River — project website
+# The River website
 
-Static site for The River (plain HTML + CSS + a little vanilla JS). No build
-step, no external fonts, CDNs, trackers or analytics.
+Static site: plain HTML, CSS and a little vanilla JS. There is no build step,
+and no external fonts, CDNs, trackers or analytics.
 
 ```
 site/
@@ -12,7 +12,7 @@ site/
   assets/
     style.css     shared styles (BBS palette: black, #0000A8 blue, magenta, lime, white)
     site.js       ES/EN toggle (saved in localStorage), terminal animation, footer clock
-    logo.svg        connected-nodes mark used in the header and browser tab
+    logo.svg      connected-nodes mark used in the header and browser tab
   media/          real screen recordings of the client (mp4 + webm + jpg poster)
   robots.txt      crawler policy and sitemap location
   sitemap.xml     public page URLs at theriver.soryntel.com
@@ -53,9 +53,9 @@ Any static file server works; the pages use relative links only, so opening
 The clips in the "Demo real" section of `index.html` (and the one in
 `guide.html`) are real screen recordings of `the_river_server`,
 `the_river_admin` and two `the_river_client` windows. They are produced by
-`scripts/demo/record_demo.sh` (Xvfb + xdotool + ffmpeg; Tor is
-replaced by a local SOCKS5 shim) — see `scripts/demo/README.md`.
-Never replace them with mock-ups or edited composites.
+`scripts/demo/record_demo.sh` (Xvfb + xdotool + ffmpeg, with a local SOCKS5
+shim instead of Tor); see `scripts/demo/README.md`. Don't replace them with
+mock-ups or edited composites.
 
 | File | What it shows |
 | --- | --- |
@@ -65,12 +65,12 @@ Never replace them with mock-ups or edited composites.
 | `private.*` | `/fingerprint` on both sides, `/msg` and `/r` (E2E `[PM]` lines) |
 | `attachment.*` | Attach → zenity picker → `[IMG]` offer → bob previews the image |
 
-To refresh them: `scripts/demo/record_demo.sh --build` (writes
-straight into `site/media/`). Videos are `<video muted loop playsinline
+To refresh them, run `THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --build`,
+which writes straight into `site/media/`. Videos are `<video muted loop playsinline
 preload="metadata">` with an mp4 (H.264) source first and webm (VP9) second;
 `site.js` plays them only while at least half visible and never under
 `prefers-reduced-motion` (then they show the poster and native controls).
-Keep each clip short (10–30 s) and the folder small (currently ~2.4 MB).
+Keep each clip short (10 to 30 s) and the folder small (about 2.3 MB now).
 
 ## Deployment
 
@@ -79,8 +79,9 @@ Keep each clip short (10–30 s) and the folder small (currently ~2.4 MB).
 The download buttons use GitHub's `/releases/latest/download/<asset>` URLs.
 They follow the newest published release automatically when it contains assets
 with the same filenames. Creating a release does not change the site's HTML or
-redeploy GitHub Pages. The current site describes the protocol 2 prototype, so
-keep the compatibility note visible until that protocol has a published release.
+redeploy the site. The latest release (v1.0.3) is still protocol 1 while the
+site describes protocol 2, so keep the compatibility note visible until a
+protocol 2 release is published.
 
 ### Cloudflare Pages
 
@@ -103,4 +104,4 @@ re-record it, or lower those values.
 `.github/workflows/pages.yml` publishes this directory to GitHub Pages on every
 push to `main` that touches `site/**` (or on manual dispatch). In the
 repository settings, *Pages → Build and deployment → Source* must be set to
-**GitHub Actions**.
+*GitHub Actions*.

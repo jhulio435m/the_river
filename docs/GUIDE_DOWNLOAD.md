@@ -1,48 +1,42 @@
-# Guía de Descarga - The River
+# Descarga
 
-Esta guía explica cómo obtener los binarios oficiales de **The River** para diferentes plataformas.
+Los binarios están en la página de [releases](https://github.com/jhulio435m/the_river/releases/latest):
 
-## 🚀 Obtener la última versión
+- `the_river_client_windows.zip`: el cliente (`the_river_client.exe`) junto con Tor para Windows.
+- `the_river_client_linux.zip`: el cliente para Linux x86_64 junto con Tor y sus librerías (`tor_bin/`).
 
-Los binarios precompilados se encuentran en la sección de **Releases** de este repositorio:
+Ten en cuenta que la última release publicada (v1.0.3) es del protocolo 1. Un servidor actual habla el protocolo 2 y rechaza esos clientes con `CLIENTE OBSOLETO`. Mientras no haya una release nueva, compila el cliente desde el código (ver el [README](../README.md#build)). Cliente, consola de administración y servidor tienen que actualizarse a la vez.
 
-👉 [**Descargar última versión aquí**](https://github.com/jhulio435m/the_river/releases/latest)
+## Windows
 
-### Archivos Disponibles:
+1. Descarga `the_river_client_windows.zip` y descomprímelo en una carpeta.
+2. Configura la dirección `.onion` (`THE_RIVER_ONION`) como explica la [guía de uso](GUIDE_USAGE.md). No necesitas `THE_RIVER_AES_KEY`.
+3. Abre `the_river_client.exe`.
 
-1.  **Windows (`the_river_client_windows.zip`)**:
-    *   Contiene el cliente gráfico (`the_river_client.exe`) y el bundle de Tor necesario para Windows.
-2.  **Linux (`the_river_client_linux.zip`)**:
-    *   Contiene el cliente gráfico para Linux x86_64 y las librerías de Tor necesarias.
+## Linux
 
----
+```bash
+unzip the_river_client_linux.zip -d the_river
+cd the_river
+chmod +x the_river_client tor_bin/tor
+```
 
-## 🛠️ Instalación por Plataforma
+Después configura la dirección `.onion` siguiendo la [guía de uso](GUIDE_USAGE.md).
 
-### Windows
-1. Descarga `the_river_client_windows.zip`.
-2. Descomprime el archivo en una carpeta de tu elección.
-3. Sigue los pasos de la [Guía de Uso](GUIDE_USAGE.md) para configurar la dirección `.onion` (`THE_RIVER_ONION`) antes de abrir el programa. El cliente ya no necesita `THE_RIVER_AES_KEY`.
+## Termux (Android)
 
-### Linux (Ubuntu, Debian, Arch, etc.)
-1. Descarga `the_river_client_linux.zip`.
-2. Extrae el contenido:
-   ```bash
-   unzip the_river_client_linux.zip -d the_river
-   cd the_river
-   ```
-3. Otorga permisos de ejecución:
-   ```bash
-   chmod +x the_river_client tor_bin/tor
-   ```
-4. Sigue los pasos de la [Guía de Uso](GUIDE_USAGE.md) para configurar el entorno.
+En Android se compila en el propio dispositivo:
 
-> **Protocolo 2:** las versiones actuales del cliente y del servidor hablan el protocolo 2 y no son compatibles con clientes antiguos (protocolo 1): el servidor los rechaza con `CLIENTE OBSOLETO`. Actualiza cliente y servidor a la vez.
->
-> **Al actualizar o mover el cliente**, copia también `river_identity_<usuario>.key` y `river_known_keys.txt` de la carpeta anterior (y `river_client.cfg` si quieres conservar tus preferencias). Sin el archivo de identidad se genera una clave nueva y tus contactos verán un aviso de cambio de clave.
+```bash
+bash scripts/install_termux_dependencies.sh
+bash scripts/run_termux_client.sh --rebuild --start-tor
+```
 
-### Termux (Android)
-Para usuarios de Android, se recomienda compilar directamente en el dispositivo usando los scripts incluidos en el repositorio:
-1. Instala dependencias: `bash scripts/install_termux_dependencies.sh`
-2. Compila: `bash scripts/build_client_termux.sh`
-3. Ejecuta: `bash scripts/run_termux_client.sh`
+Los detalles están en [TERMUX_SETUP.md](TERMUX_SETUP.md).
+
+## Al actualizar o mover el cliente
+
+Copia de la carpeta anterior `river_identity_<usuario>.key`, `river_device.key` y `river_known_keys.txt`, y también `river_client.cfg` si quieres conservar tus preferencias.
+
+- Sin el archivo de identidad se genera una clave nueva y tus contactos ven un aviso de cambio de clave.
+- Sin `river_device.key` el servidor ve un equipo nuevo, y tendrás que pedir un código de alta al administrador.
