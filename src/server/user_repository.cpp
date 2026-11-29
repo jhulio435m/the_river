@@ -71,6 +71,16 @@ std::string GenerateInitialPassword(int length) {
     return IsStrongEnoughPassword(out) ? out : "";
 }
 
+// Backup codes and resume tokens are high-entropy random values: a plain
+// SHA-256 with a domain prefix is enough (no password stretching needed).
+std::string BackupCodeHash(const std::string& username, const std::string& normalizedCode) {
+    return HashPassword("river-totp-backup|" + LowerAscii(username) + "|" + normalizedCode);
+}
+
+std::string ResumeTokenHash(const std::string& token) {
+    return HashPassword("river-resume|" + token);
+}
+
 }  // namespace
 
 bool UserRepository::IsReservedUsername(const std::string& username) {
@@ -336,6 +346,12 @@ bool UserRepository::InitSchema() {
         return false;
     }
 
+    // v4: two-factor authentication (tables only; idempotent).
+    if (!EnsureTwoFactorTablesLocked() || (SchemaVersionLocked() < 4 && !SetSchemaVersionLocked(4))) {
+        ExecSQLLocked("ROLLBACK;");
+        return false;
+    }
+
     if (!EnsureDefaultAdminLocked()) {
         ExecSQLLocked("ROLLBACK;");
         return false;
@@ -533,6 +549,8 @@ bool UserRepository::ResetUserPassword(const std::string& username, const std::s
     sqlite3_bind_text(st, 2, username.c_str(), -1, SQLITE_TRANSIENT);
     bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db_) > 0;
     sqlite3_finalize(st);
+    // A new password ends every resumable session of that account.
+    if (ok) ExecWithTextLocked("DELETE FROM resume_tokens WHERE username=?;", username);
     return ok;
 }
 
@@ -572,7 +590,9 @@ bool UserRepository::CompleteFirstLoginWithCredential(const std::string& oldUser
         }
     }
     // The renamed account starts fresh: nothing keyed by either name carries over.
-    for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;"}) {
+    for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;",
+                            "DELETE FROM user_totp WHERE username=?;", "DELETE FROM totp_backup_codes WHERE username=?;",
+                            "DELETE FROM resume_tokens WHERE username=?;"}) {
         for (const std::string* name : {&oldUsername, &newUsername}) {
             if (!ok) break;
             Stmt st(db_, sql);
@@ -616,7 +636,9 @@ bool UserRepository::DeleteUser(const std::string& username) {
             ok = st.Step() == SQLITE_DONE && sqlite3_changes(db_) > 0;
         }
     }
-    for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;"}) {
+    for (const char* sql : {"DELETE FROM user_keys WHERE username=?;", "DELETE FROM offline_pm WHERE to_user=?;",
+                            "DELETE FROM user_totp WHERE username=?;", "DELETE FROM totp_backup_codes WHERE username=?;",
+                            "DELETE FROM resume_tokens WHERE username=?;"}) {
         if (!ok) break;
         Stmt st(db_, sql);
         if (!st.ok()) { ok = false; break; }
@@ -872,4 +894,181 @@ int UserRepository::CountOfflinePms(const std::string& toUser) {
     if (!st.ok()) return 0;
     st.Text(1, toUser);
     return st.Step() == SQLITE_ROW ? static_cast<int>(st.ColInt64(0)) : 0;
+}
+
+// ---- Two-factor authentication ---------------------------------------------------
+
+bool UserRepository::EnsureTwoFactorTablesLocked() {
+    return ExecSQLLocked(
+               "CREATE TABLE IF NOT EXISTS user_totp ("
+               "username TEXT PRIMARY KEY COLLATE NOCASE,"
+               "secret TEXT NOT NULL,"
+               "last_step INTEGER NOT NULL DEFAULT 0,"
+               "enabled_at INTEGER NOT NULL"
+               ");") &&
+           ExecSQLLocked(
+               "CREATE TABLE IF NOT EXISTS totp_backup_codes ("
+               "username TEXT NOT NULL COLLATE NOCASE,"
+               "code_hash TEXT NOT NULL,"
+               "PRIMARY KEY (username, code_hash)"
+               ");") &&
+           ExecSQLLocked(
+               "CREATE TABLE IF NOT EXISTS resume_tokens ("
+               "token_hash TEXT PRIMARY KEY,"
+               "username TEXT NOT NULL COLLATE NOCASE,"
+               "hwid TEXT NOT NULL,"
+               "expires_at INTEGER NOT NULL"
+               ");");
+}
+
+bool UserRepository::ExecWithTextLocked(const char* sql, const std::string& a, const std::string& b) {
+    Stmt st(db_, sql);
+    if (!st.ok()) return false;
+    st.Text(1, a);
+    if (!b.empty()) st.Text(2, b);
+    return st.Step() == SQLITE_DONE;
+}
+
+bool UserRepository::HasTotp(const std::string& username) {
+    std::string secret;
+    long long lastStep = 0;
+    return GetTotp(username, secret, lastStep);
+}
+
+bool UserRepository::GetTotp(const std::string& username, std::string& secret, long long& lastStep) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return false;
+    Stmt st(db_, "SELECT secret, last_step FROM user_totp WHERE username=?;");
+    if (!st.ok()) return false;
+    st.Text(1, username);
+    if (st.Step() != SQLITE_ROW) return false;
+    std::string opened;
+    if (!river::OpenPayloadBinary(st.ColText(0), opened) || opened.empty()) return false;
+    secret = opened;
+    lastStep = st.ColInt64(1);
+    return true;
+}
+
+bool UserRepository::EnableTotp(const std::string& username,
+                                const std::string& secret,
+                                long long acceptedStep,
+                                const std::vector<std::string>& backupCodes) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || username.empty() || secret.empty()) return false;
+    const std::string sealed = river::SealPayloadBinary(secret);
+    if (sealed.empty()) return false;
+    if (!ExecSQLLocked("BEGIN IMMEDIATE;")) return false;
+    bool ok = ExecWithTextLocked("DELETE FROM totp_backup_codes WHERE username=?;", username);
+    if (ok) {
+        Stmt st(db_,
+                "INSERT OR REPLACE INTO user_totp (username, secret, last_step, enabled_at) VALUES (?, ?, ?, ?);");
+        ok = st.ok();
+        if (ok) {
+            st.Text(1, username);
+            st.Text(2, sealed);
+            st.Int64(3, acceptedStep);
+            st.Int64(4, static_cast<long long>(std::time(nullptr)));
+            ok = st.Step() == SQLITE_DONE;
+        }
+    }
+    for (const std::string& code : backupCodes) {
+        if (!ok) break;
+        ok = ExecWithTextLocked("INSERT OR IGNORE INTO totp_backup_codes (username, code_hash) VALUES (?, ?);",
+                                username, BackupCodeHash(username, code));
+    }
+    if (!ok) {
+        ExecSQLLocked("ROLLBACK;");
+        return false;
+    }
+    return ExecSQLLocked("COMMIT;");
+}
+
+bool UserRepository::DisableTotp(const std::string& username) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return false;
+    if (!ExecSQLLocked("BEGIN IMMEDIATE;")) return false;
+    bool ok = ExecWithTextLocked("DELETE FROM user_totp WHERE username=?;", username);
+    const bool existed = ok && sqlite3_changes(db_) > 0;
+    ok = ok && ExecWithTextLocked("DELETE FROM totp_backup_codes WHERE username=?;", username) &&
+         ExecWithTextLocked("DELETE FROM resume_tokens WHERE username=?;", username);
+    if (!ok) {
+        ExecSQLLocked("ROLLBACK;");
+        return false;
+    }
+    return ExecSQLLocked("COMMIT;") && existed;
+}
+
+bool UserRepository::AcceptTotpStep(const std::string& username, long long step) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return false;
+    Stmt st(db_, "UPDATE user_totp SET last_step=? WHERE username=? AND last_step < ?;");
+    if (!st.ok()) return false;
+    st.Int64(1, step);
+    st.Text(2, username);
+    st.Int64(3, step);
+    return st.Step() == SQLITE_DONE && sqlite3_changes(db_) == 1;
+}
+
+bool UserRepository::ConsumeBackupCode(const std::string& username, const std::string& code) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || code.empty()) return false;
+    return ExecWithTextLocked("DELETE FROM totp_backup_codes WHERE username=? AND code_hash=?;", username,
+                              BackupCodeHash(username, code)) &&
+           sqlite3_changes(db_) == 1;
+}
+
+int UserRepository::RemainingBackupCodes(const std::string& username) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return 0;
+    Stmt st(db_, "SELECT COUNT(*) FROM totp_backup_codes WHERE username=?;");
+    if (!st.ok()) return 0;
+    st.Text(1, username);
+    return st.Step() == SQLITE_ROW ? static_cast<int>(st.ColInt64(0)) : 0;
+}
+
+bool UserRepository::IssueResumeToken(const std::string& username, const std::string& hwid, const std::string& token) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || token.empty()) return false;
+    const long long now = static_cast<long long>(std::time(nullptr));
+    {
+        Stmt prune(db_, "DELETE FROM resume_tokens WHERE expires_at < ?;");
+        if (prune.ok()) {
+            prune.Int64(1, now);
+            prune.Step();
+        }
+    }
+    Stmt st(db_, "INSERT OR REPLACE INTO resume_tokens (token_hash, username, hwid, expires_at) VALUES (?, ?, ?, ?);");
+    if (!st.ok()) return false;
+    st.Text(1, ResumeTokenHash(token));
+    st.Text(2, username);
+    st.Text(3, hwid);
+    st.Int64(4, now + kResumeTokenTtlSeconds);
+    return st.Step() == SQLITE_DONE;
+}
+
+bool UserRepository::ConsumeResumeToken(const std::string& username, const std::string& hwid, const std::string& token) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr || token.empty()) return false;
+    Stmt st(db_, "DELETE FROM resume_tokens WHERE token_hash=? AND username=? AND hwid=? AND expires_at >= ?;");
+    if (!st.ok()) return false;
+    st.Text(1, ResumeTokenHash(token));
+    st.Text(2, username);
+    st.Text(3, hwid);
+    st.Int64(4, static_cast<long long>(std::time(nullptr)));
+    return st.Step() == SQLITE_DONE && sqlite3_changes(db_) == 1;
+}
+
+void UserRepository::RevokeResumeTokens(const std::string& username) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ != nullptr) ExecWithTextLocked("DELETE FROM resume_tokens WHERE username=?;", username);
+}
+
+void UserRepository::RevokeResumeTokensForHwid(const std::string& hwid) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ != nullptr) ExecWithTextLocked("DELETE FROM resume_tokens WHERE hwid=?;", hwid);
+}
+
+void UserRepository::RevokeResumeTokensFor(const std::string& username, const std::string& hwid) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ != nullptr) ExecWithTextLocked("DELETE FROM resume_tokens WHERE username=? AND hwid=?;", username, hwid);
 }

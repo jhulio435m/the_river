@@ -32,6 +32,7 @@ const ChatServer::AdminRoute ChatServer::kAdminRoutes[] = {
     {"/unbanhwid", 1, "SYSTEM: Uso: /unbanhwid <hwid>", &ChatServer::AdminUnbanHwid},
     {"/users", 0, "", &ChatServer::AdminUsers},
     {"/kick", 1, "SYSTEM: Uso: /kick <user> [razon]", &ChatServer::AdminKick},
+    {"/reset2fa", 1, "SYSTEM: Uso: /reset2fa <user>", &ChatServer::AdminReset2fa},
 };
 
 void ChatServer::HandleAdminCommand(SocketHandle clientSocket,
@@ -41,6 +42,12 @@ void ChatServer::HandleAdminCommand(SocketHandle clientSocket,
     if (parts.empty()) return;
     for (const AdminRoute& route : kAdminRoutes) {
         if (parts[0] != route.name) continue;
+        // Admin accounts must have 2FA before using any command but /help
+        // (THE_RIVER_ADMIN_2FA=optional turns this off, e.g. to recover).
+        if (route.handler != &ChatServer::AdminHelp && AdminMustEnableTwoFactor(currentClient.nick)) {
+            SendLine(clientSocket, "SYSTEM: Activa 2FA antes de usar comandos de admin: /2fa on");
+            return;
+        }
         if (parts.size() < 1 + route.minArgs) {
             SendLine(clientSocket, route.usage);
             return;
@@ -57,7 +64,7 @@ void ChatServer::AdminHelp(const AdminContext& ctx) {
         "SYSTEM: /newuser | /passwd <user> <new-key> | /banhwid <hwid> [reason] | "
         "/unbanhwid <hwid> | /banuser <user> [reason] | /bans | /users | /accounts | "
         "/whois <user> | /kick <user> [reason] | /resethwid <user> | /deluser <user> | "
-        "/announce <text>");
+        "/announce <text> | /reset2fa <user>");
 }
 
 void ChatServer::AdminWhois(const AdminContext& ctx) {
@@ -266,5 +273,16 @@ void ChatServer::AdminKick(const AdminContext& ctx) {
         BroadcastUsers();
     } else {
         SendLine(ctx.socket, "SYSTEM: Usuario no encontrado.");
+    }
+}
+
+void ChatServer::AdminReset2fa(const AdminContext& ctx) {
+    // For users who lost their authenticator and backup codes. The account
+    // can log in with its password alone afterwards (and re-enable 2FA).
+    if (repo_.DisableTotp(ctx.parts[1])) {
+        AuditAdminAction(ctx.admin.nick, "reset2fa", ctx.parts[1]);
+        SendLine(ctx.socket, "SYSTEM: 2FA desactivada para " + ctx.parts[1] + ".");
+    } else {
+        SendLine(ctx.socket, "SYSTEM: " + ctx.parts[1] + " no tiene 2FA activa.");
     }
 }

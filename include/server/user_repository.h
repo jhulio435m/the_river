@@ -55,7 +55,9 @@ public:
     // PROTOCOL_V2.md: room history keeps 500 rows, login replays 100,
     // offline PMs: 200 per recipient (at most 50 of them from one sender),
     // 7 day TTL. Schema 3: server_settings table, case-insensitive usernames.
-    static constexpr int kSchemaVersion = 3;
+    // Schema 4: two-factor authentication (user_totp, totp_backup_codes,
+    // resume_tokens).
+    static constexpr int kSchemaVersion = 4;
     static constexpr int kRoomHistoryKeep = 500;
     static constexpr int kRoomHistoryReplay = 100;
     static constexpr int kOfflinePmPerRecipient = 200;
@@ -63,6 +65,8 @@ public:
     // Length of the random one-time initial password made by /newuser.
     static constexpr int kInitialPasswordChars = 16;
     static constexpr long long kOfflinePmTtlSeconds = 7LL * 24 * 3600;
+    static constexpr int kTotpBackupCodes = 8;
+    static constexpr long long kResumeTokenTtlSeconds = 12LL * 3600;
 
     UserRepository() = default;
     ~UserRepository();
@@ -131,6 +135,32 @@ public:
     std::vector<OfflinePm> TakeOfflinePms(const std::string& toUser);
     int CountOfflinePms(const std::string& toUser);
 
+    // ---- Two-factor authentication (TOTP) ------------------------------------
+    // The secret is sealed at rest with river::SealPayload; backup codes and
+    // resume tokens are stored only as SHA-256 hashes.
+    bool HasTotp(const std::string& username);
+    // Raw secret bytes and the last accepted step; false if 2FA is off.
+    bool GetTotp(const std::string& username, std::string& secret, long long& lastStep);
+    // Replaces any previous secret and backup codes (normalized codes).
+    bool EnableTotp(const std::string& username,
+                    const std::string& secret,
+                    long long acceptedStep,
+                    const std::vector<std::string>& backupCodes);
+    // Also deletes backup codes and resume tokens. False if 2FA was off.
+    bool DisableTotp(const std::string& username);
+    // Atomic replay guard: records `step` only if it is newer than the stored
+    // one (two connections cannot both use the same code).
+    bool AcceptTotpStep(const std::string& username, long long step);
+    // Deletes the matching unused backup code (normalized); true if one was used.
+    bool ConsumeBackupCode(const std::string& username, const std::string& code);
+    int RemainingBackupCodes(const std::string& username);
+    // Single-use tokens: Consume deletes it (the caller issues a fresh one).
+    bool IssueResumeToken(const std::string& username, const std::string& hwid, const std::string& token);
+    bool ConsumeResumeToken(const std::string& username, const std::string& hwid, const std::string& token);
+    void RevokeResumeTokens(const std::string& username);
+    void RevokeResumeTokensForHwid(const std::string& hwid);
+    void RevokeResumeTokensFor(const std::string& username, const std::string& hwid);
+
 private:
     int SchemaVersionLocked();
     bool SetSchemaVersionLocked(int version);
@@ -142,6 +172,8 @@ private:
     bool EnsureSettingsLocked();
     bool EnsureCaseInsensitiveUsernamesLocked();
     bool PruneExpiredOfflinePmsLocked();
+    bool EnsureTwoFactorTablesLocked();
+    bool ExecWithTextLocked(const char* sql, const std::string& a, const std::string& b = std::string());
     std::string NextSequentialUsernameLocked();
 
     sqlite3* db_ = nullptr;

@@ -68,6 +68,7 @@ add_library(river_server_core STATIC
     src/server/handlers/attachment_handlers.cpp
     src/server/handlers/auth_handlers.cpp
     src/server/handlers/messaging_handlers.cpp
+    src/server/handlers/two_factor_handlers.cpp
     src/server/user_repository.cpp
 )
 target_include_directories(river_server_core PUBLIC

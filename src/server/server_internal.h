@@ -43,6 +43,8 @@ inline constexpr int kMaxUnauthenticatedConnections = 64;
 // AUTH_OK. Enforced from the heartbeat thread (1 s granularity).
 inline constexpr int kPreAuthDeadlineSeconds = 30;
 inline constexpr int kFirstLoginDeadlineSeconds = 600;
+// Time to type the 6-digit code after AUTH_OK.
+inline constexpr int kTwoFactorDeadlineSeconds = 120;
 // Lines a connection may send before AUTH_OK (total, not per minute).
 inline constexpr int kMaxPreAuthLines = 20;
 // Failed AUTH_PROOFs per connection before the server closes it.

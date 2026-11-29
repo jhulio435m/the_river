@@ -1360,6 +1360,9 @@ void RunRealTests(const std::string& serverBin) {
         {"THE_RIVER_AES_KEY", std::string(48, 'k')},
         {"THE_RIVER_ADMIN_BOOTSTRAP_PASSWORD", "AdminPassword123"},
         {"THE_RIVER_NEW_USER_PASSWORD", "InitialPass12345"},
+        // These suites drive admin commands without 2FA; the 2FA policy is
+        // covered by river_e2e_server_tests.
+        {"THE_RIVER_ADMIN_2FA", "optional"},
         {"THE_RIVER_DB", dir + "/db.sqlite"},
         {"THE_RIVER_LOG", dir + "/log.txt"},
         {"THE_RIVER_BIND_ADDR", "127.0.0.1"},

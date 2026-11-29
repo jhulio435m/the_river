@@ -304,7 +304,8 @@ void ChatServer::EnforceConnectionDeadlines() {
             const int phase = channel->phase.load();
             const long long age = now - channel->phaseSinceMs.load();
             if ((phase == kPhasePreAuth && age > kPreAuthDeadlineSeconds * 1000LL) ||
-                (phase == kPhaseFirstLogin && age > kFirstLoginDeadlineSeconds * 1000LL)) {
+                (phase == kPhaseFirstLogin && age > kFirstLoginDeadlineSeconds * 1000LL) ||
+                (phase == kPhaseTwoFactor && age > kTwoFactorDeadlineSeconds * 1000LL)) {
                 channel->evicted.store(true);
                 expired.push_back(channel);
             }
@@ -505,6 +506,7 @@ bool ChatServer::KickUser(const std::string& nick, const std::string& reason) {
         }
     }
     if (!target) return false;
+    repo_.RevokeResumeTokens(nick);  // the client must not silently resume
     EnqueueFinal(target, "SYSTEM: KICKED BY ADMIN. " + reason);
     return true;
 }
@@ -521,6 +523,7 @@ bool ChatServer::DescribeUser(const std::string& nick, ClientSession& session) {
 }
 
 void ChatServer::DisconnectByHwid(const std::string& hwid, const std::string& reason) {
+    repo_.RevokeResumeTokensForHwid(hwid);
     std::vector<std::shared_ptr<SocketChannel>> targets;
     {
         std::lock_guard<std::mutex> lk(clientsMutex_);

@@ -75,8 +75,9 @@ private:
         bool overloaded = false;
         std::thread writer;
         // Connection lifecycle, read by the accept loop and the heartbeat.
-        // phase: kPhasePreAuth until AUTH_OK, kPhaseFirstLogin while waiting
-        // for [CHANGE2], kPhaseAuthenticated once the session is registered.
+        // phase: kPhasePreAuth until AUTH_OK, kPhaseTwoFactor while waiting
+        // for [AUTH_TOTP], kPhaseFirstLogin while waiting for [CHANGE2],
+        // kPhaseAuthenticated once the session is registered.
         std::atomic<int> phase{0};
         std::atomic<long long> phaseSinceMs{0};  // steady clock, ms
         std::atomic<bool> evicted{false};          // chosen for eviction / reaping
@@ -84,6 +85,7 @@ private:
     static constexpr int kPhasePreAuth = 0;
     static constexpr int kPhaseFirstLogin = 1;
     static constexpr int kPhaseAuthenticated = 2;
+    static constexpr int kPhaseTwoFactor = 3;
 
     // Failed-proof bookkeeping (bounded, pruned from the heartbeat).
     struct FailureEntry {
@@ -127,6 +129,10 @@ private:
         bool authed = false;             // session registered (AUTH_OK + no pending change)
         bool isAdmin = false;
         bool firstLoginPending = false;  // AUTH_OK sent, waiting for [CHANGE2]
+        bool twoFactorPending = false;   // AUTH_OK sent, waiting for [AUTH_TOTP]
+        bool firstLoginAfterTwoFactor = false;
+        int failedTwoFactor = 0;
+        std::string pendingTotpSecret;   // /2fa on: secret shown, not confirmed yet
         // Outstanding AUTH_CHALLENGE2 (one per connection; AUTH_START replaces it).
         std::string pendingUser;
         std::string pendingHwid;
@@ -152,7 +158,7 @@ private:
     // What the read loop does after a frame or line.
     enum class Flow { Continue, Close };
     // Who may send a command: a line arriving in any other state is ignored.
-    enum class Access { Any, PreAuth, FirstLogin, Authenticated };
+    enum class Access { Any, PreAuth, TwoFactor, FirstLogin, Authenticated };
     using CommandHandler = Flow (ChatServer::*)(Connection&, const std::string& args);
     struct CommandRoute {
         const char* prefix;  // e.g. "[MSG]:"; args = the rest of the line
@@ -183,6 +189,16 @@ private:
     Flow OnPrivateMessage(Connection& conn, const std::string& args, bool queueIfOffline);
     Flow OnAttachOffer(Connection& conn, const std::string& args);
     Flow OnAttachmentChunk(Connection& conn, const std::string& payload);
+    // Two-factor authentication (handlers/two_factor_handlers.cpp).
+    Flow OnAuthTotp(Connection& conn, const std::string& args);
+    Flow OnTotpSetup(Connection& conn, const std::string& args);
+    Flow OnTotpConfirm(Connection& conn, const std::string& args);
+    Flow OnTotpDisable(Connection& conn, const std::string& args);
+    Flow OnLogout(Connection& conn, const std::string& args);
+    // Issues a fresh single-use resume token and sends RESUME:<token>.
+    void SendResumeToken(Connection& conn);
+    // THE_RIVER_ADMIN_2FA != "optional" and the admin has no TOTP yet.
+    bool AdminMustEnableTwoFactor(const std::string& adminNick);
     // Session registration shared by AUTH_PROOF (Ok) and CHANGE2.
     void StartAuthenticatedSession(Connection& conn, bool afterChange);
 
@@ -215,6 +231,7 @@ private:
     void AdminUnbanHwid(const AdminContext& ctx);
     void AdminUsers(const AdminContext& ctx);
     void AdminKick(const AdminContext& ctx);
+    void AdminReset2fa(const AdminContext& ctx);
 
     void HeartbeatLoop();
     void WriterLoop(std::shared_ptr<SocketChannel> channel);

@@ -27,6 +27,11 @@ const ChatServer::CommandRoute ChatServer::kCommandRoutes[] = {
     {kPm2, Access::Authenticated, &ChatServer::OnPm2},
     {kPmx, Access::Authenticated, &ChatServer::OnPmx},
     {kAttach2, Access::Authenticated, &ChatServer::OnAttachOffer},
+    {kAuthTotp, Access::TwoFactor, &ChatServer::OnAuthTotp},
+    {kTotpSetup, Access::Authenticated, &ChatServer::OnTotpSetup},
+    {kTotpConfirm, Access::Authenticated, &ChatServer::OnTotpConfirm},
+    {kTotpDisable, Access::Authenticated, &ChatServer::OnTotpDisable},
+    {kLogout, Access::Authenticated, &ChatServer::OnLogout},
 };
 
 void ChatServer::HandleClient(SocketHandle clientSocket) {
@@ -116,7 +121,8 @@ ChatServer::Flow ChatServer::DispatchCommand(Connection& conn, const std::string
         bool allowed = false;
         switch (route.access) {
             case Access::Any: allowed = true; break;
-            case Access::PreAuth: allowed = !conn.Proven(); break;
+            case Access::PreAuth: allowed = !conn.Proven() && !conn.twoFactorPending; break;
+            case Access::TwoFactor: allowed = conn.twoFactorPending; break;
             case Access::FirstLogin: allowed = conn.firstLoginPending && !conn.nick.empty(); break;
             case Access::Authenticated: allowed = conn.authed; break;
         }

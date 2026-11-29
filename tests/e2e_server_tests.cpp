@@ -15,6 +15,7 @@
 #include "common/e2e_crypto.h"
 #include "common/net_platform.h"
 #include "common/scram.h"
+#include "common/totp.h"
 #include "e2e_support.h"
 
 namespace b64 = river::base64;
@@ -153,11 +154,50 @@ std::string Login(Conn& c, const std::string& user, const std::string& pass, con
             for (int j = 0; j < 40; ++j) {
                 if (c.Wait("SYSTEM: ACCESO CONCEDIDO.", 100)) return "OK";
                 if (c.Wait("SYSTEM: FIRST LOGIN. CHANGE REQUIRED.", 100)) return "FIRST";
+                if (c.Wait("SYSTEM: 2FA REQUIRED.", 1)) return "2FA";
             }
             return "AUTH_OK_ONLY";
         }
         for (const char* fail : {"SYSTEM: CREDENCIALES INCORRECTAS.", "SYSTEM: ACCESO BLOQUEADO.", "SYSTEM: HWID NO RECONOCIDO."})
             if (c.Wait(fail, 1)) return fail;
+    }
+    return "TIMEOUT";
+}
+
+// Current TOTP code for `secret`, `stepOffset` steps from now (the server
+// accepts -1..+1 and never the same step twice).
+std::string TotpNow(const std::string& secret, int stepOffset = 0) {
+    return river::totp::CodeAt(secret, river::totp::StepAt(static_cast<std::int64_t>(time(nullptr))) + stepOffset);
+}
+
+// /2fa on as the server sees it: TOTP_SETUP -> confirm with the current code.
+bool EnableTotp(Conn& c, std::string& secret, std::vector<std::string>& backups, std::string* resume = nullptr) {
+    c.Send("[TOTP_SETUP]");
+    std::string line;
+    if (!c.Wait("TOTP_SETUP:", line) || !river::totp::Base32Decode(line.substr(11), secret) ||
+        secret.size() != river::totp::kSecretBytes)
+        return false;
+    c.Send("[TOTP_CONFIRM]:" + TotpNow(secret));
+    if (!c.Wait("TOTP_BACKUP:", line)) return false;
+    backups.clear();
+    std::string rest = line.substr(12);
+    for (std::size_t p; (p = rest.find(',')) != std::string::npos; rest = rest.substr(p + 1)) backups.push_back(rest.substr(0, p));
+    backups.push_back(rest);
+    std::string r;
+    const bool gotResume = c.Wait("RESUME:", r);
+    if (resume && gotResume) *resume = r.substr(7);
+    return c.Wait("SYSTEM: 2FA ACTIVADA.") && backups.size() == 8;
+}
+
+// Sends [AUTH_TOTP]:<value> and returns "OK", "WRONG" or "TIMEOUT"; `resume`
+// receives the fresh token on success.
+std::string SendTotp(Conn& c, const std::string& value, std::string* resume = nullptr) {
+    c.Send("[AUTH_TOTP]:" + value);
+    for (int i = 0; i < 100; ++i) {
+        std::string r;
+        if (c.Wait("RESUME:", r, 50) && resume) *resume = r.substr(7);
+        if (c.Wait("SYSTEM: ACCESO CONCEDIDO.", 50)) return "OK";
+        if (c.Wait("SYSTEM: CODIGO 2FA INCORRECTO.", 1)) return "WRONG";
     }
     return "TIMEOUT";
 }
@@ -253,6 +293,13 @@ static void RunChecks() {
         CHECK(admin.Wait("HISTORY_BEGIN:0"), "admin empty history begin");
         CHECK(admin.Wait("HISTORY_END"), "admin history end");
     }
+    admin.Drain();
+    // ---- 2FA: admin commands require the admin to enable it first ----
+    admin.Send("[MSG]:" + b64::EncodeString("/newuser"));
+    CHECK(admin.Wait("SYSTEM: Activa 2FA antes de usar comandos de admin"), "admin without 2FA cannot run commands");
+    std::string adminTotp;
+    std::vector<std::string> adminBackups;
+    CHECK(EnableTotp(admin, adminTotp, adminBackups), "admin enables 2FA (TOTP_SETUP + confirm, 8 backup codes)");
     admin.Drain();
     std::string u1, p1, u2, p2, u3, p3;
     CHECK(NewUser(admin, u1, p1) && u1 == "user1", "/newuser user1 with random initial password");
@@ -481,8 +528,9 @@ static void RunChecks() {
         CHECK(closedAfter3 == 2, "connection closed after 3 failed proofs");
         Conn ok("admin-again");
         ok.Connect();
-        CHECK(Login(ok, "admin", "admin-bootstrap-key", "hw-admin") == "OK",
-              "correct admin proof accepted after 6 bad proofs from other connections");
+        CHECK(Login(ok, "admin", "admin-bootstrap-key", "hw-admin") == "2FA" &&
+                  SendTotp(ok, "backup:" + adminBackups[0]) == "OK",
+              "correct admin proof accepted after 6 bad proofs from other connections (then 2FA)");
     }
 
     // ---- failures ----
@@ -521,6 +569,93 @@ static void RunChecks() {
         Conn n("newpass");
         n.Connect();
         CHECK(Login(n, "bob", "bob new strong key", "hw-bob") == "OK", "login with the full /passwd key (spaces kept)");
+    }
+
+    // ---- two-factor authentication ----
+    {
+        // The earlier "admin-again" login replaced the first admin session.
+        Conn admin("admin-2fa");
+        admin.Connect();
+        CHECK(Login(admin, "admin", "admin-bootstrap-key", "hw-admin") == "2FA" &&
+                  SendTotp(admin, "backup:" + adminBackups[1]) == "OK",
+              "admin logs in with password + backup code");
+        admin.Drain();
+        std::string u4, p4;
+        CHECK(NewUser(admin, u4, p4), "/newuser for the 2FA user");
+        Conn d("dave");
+        d.Connect();
+        CHECK(Login(d, u4, p4, "hw-dave") == "FIRST" && Change2(d, "dave", "dave-strong-key-1") == "OK",
+              "dave first login (no 2FA on new accounts)");
+        d.Drain();
+        std::string secret, resume;
+        std::vector<std::string> backups;
+        CHECK(EnableTotp(d, secret, backups), "dave enables 2FA");
+
+        Conn a("dave-2fa");
+        a.Connect();
+        CHECK(Login(a, "dave", "dave-strong-key-1", "hw-dave") == "2FA", "password alone is not enough: 2FA REQUIRED");
+        a.Send("[MSG]:" + b64::EncodeString("before second factor"));
+        CHECK(!d.Wait("MSG:dave", 500), "no room access while the second factor is pending");
+        CHECK(SendTotp(a, "000000") == "WRONG" || TotpNow(secret, 1) == "000000", "wrong code refused");
+        const std::string nextCode = TotpNow(secret, 1);
+        CHECK(SendTotp(a, nextCode, &resume) == "OK" && !resume.empty(), "valid code (next step) grants access + RESUME");
+
+        Conn replay("dave-replay");
+        replay.Connect();
+        CHECK(Login(replay, "dave", "dave-strong-key-1", "hw-dave") == "2FA" && SendTotp(replay, nextCode) == "WRONG",
+              "the same code cannot be used twice (replay)");
+        {
+            Conn g("dave-guess");
+            g.Connect();
+            Login(g, "dave", "dave-strong-key-1", "hw-dave");
+            for (const char* bad : {"111111", "222222", "333333"}) g.Send(std::string("[AUTH_TOTP]:") + bad);
+            CHECK(g.Closed(15000), "3 wrong codes close the connection");
+        }
+        {
+            Conn r("dave-resume");
+            r.Connect();
+            std::string fresh;
+            CHECK(Login(r, "dave", "dave-strong-key-1", "hw-dave") == "2FA" &&
+                      SendTotp(r, "resume:" + resume, &fresh) == "OK" && !fresh.empty() && fresh != resume,
+                  "resume token logs in without a code and is rotated");
+            Conn r2("dave-resume-again");
+            r2.Connect();
+            CHECK(Login(r2, "dave", "dave-strong-key-1", "hw-dave") == "2FA" &&
+                      SendTotp(r2, "resume:" + resume) == "WRONG",
+                  "a resume token works only once");
+            Conn r3("dave-resume-hwid");
+            r3.Connect();
+            CHECK(Login(r3, "dave", "dave-strong-key-1", "hw-dave") == "2FA" &&
+                      SendTotp(r3, "resume:" + fresh) == "OK",
+                  "fresh token accepted");
+            r3.Send("[LOGOUT]");
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            resume = fresh;
+        }
+        {
+            Conn b("dave-backup");
+            b.Connect();
+            CHECK(Login(b, "dave", "dave-strong-key-1", "hw-dave") == "2FA" && SendTotp(b, "backup:" + backups[0]) == "OK",
+                  "backup code accepted");
+            Conn b2("dave-backup-again");
+            b2.Connect();
+            CHECK(Login(b2, "dave", "dave-strong-key-1", "hw-dave") == "2FA" && SendTotp(b2, "backup:" + backups[0]) == "WRONG",
+                  "a backup code works only once");
+        }
+        admin.Drain();
+        admin.Send("[MSG]:" + b64::EncodeString("/reset2fa dave"));
+        CHECK(admin.Wait("SYSTEM: 2FA desactivada para dave."), "admin /reset2fa");
+        {
+            Conn n("dave-no-2fa");
+            n.Connect();
+            CHECK(Login(n, "dave", "dave-strong-key-1", "hw-dave") == "OK", "after /reset2fa the password alone works");
+            n.Drain();
+            CHECK(EnableTotp(n, secret, backups), "2FA enabled again");
+            n.Send("[TOTP_DISABLE]:123456");
+            CHECK(n.Wait("SYSTEM: CODIGO 2FA INCORRECTO."), "/2fa off needs a valid code");
+            n.Send("[TOTP_DISABLE]:" + TotpNow(secret, 1));
+            CHECK(n.Wait("SYSTEM: 2FA DESACTIVADA."), "/2fa off with a valid code");
+        }
     }
 
     // ---- pre-auth deadline ----

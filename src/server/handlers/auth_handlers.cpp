@@ -97,6 +97,15 @@ ChatServer::Flow ChatServer::OnAuthProof(Connection& conn, const std::string& ar
     conn.nick = user;
     conn.isAdmin = login.isAdmin;
     conn.sessionId = RandomHex(16);
+    if (repo_.HasTotp(user)) {
+        // Second factor: the session starts only after a valid [AUTH_TOTP].
+        // AUTH_OK went first, so the client already verified the server.
+        conn.twoFactorPending = true;
+        conn.firstLoginAfterTwoFactor = login.code == LoginCode::FirstLogin;
+        SetPhase(conn.self, kPhaseTwoFactor);
+        SendLine(conn.socket, "SYSTEM: 2FA REQUIRED.");
+        return Flow::Continue;
+    }
     if (login.code == LoginCode::FirstLogin) {
         SendLine(conn.socket, "SYSTEM: FIRST LOGIN. CHANGE REQUIRED.");
         conn.firstLoginPending = true;
