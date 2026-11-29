@@ -49,7 +49,7 @@ else
     CLIENT_PLATFORM_SRC="src/client/ui_glfw.cpp src/client/file_picker_linux.cpp"
 fi
 
-CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_linux.cpp $RUNTIME_SRC"
+CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/chat_client_attachments.cpp src/client/chat_client_auth.cpp src/client/chat_client_keys.cpp src/client/chat_client_lines.cpp src/client/chat_client_private.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_linux.cpp $RUNTIME_SRC"
 
 echo ">>> COMPILANDO SQLITE..."
 "$CC_BIN" -O2 -c sqlite3.c -o sqlite3.o

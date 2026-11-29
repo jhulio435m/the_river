@@ -25,7 +25,7 @@ RUNTIME_SRC="src/client/platform_runtime.cpp"
 CLIENT_PLATFORM_SRC="src/client/ui_win32.cpp src/client/file_picker_win32.cpp"
 IMGUI_SRC="imgui_src/imgui.cpp imgui_src/imgui_draw.cpp imgui_src/imgui_tables.cpp imgui_src/imgui_widgets.cpp imgui_src/backends/imgui_impl_win32.cpp imgui_src/backends/imgui_impl_opengl3.cpp"
 
-CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_win32.cpp $RUNTIME_SRC"
+CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/chat_client_attachments.cpp src/client/chat_client_auth.cpp src/client/chat_client_keys.cpp src/client/chat_client_lines.cpp src/client/chat_client_private.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_win32.cpp $RUNTIME_SRC"
 
 # En Windows/MinGW solemos vincular estaticamente para portabilidad
 LIBS="-lglfw3 -lgdi32 -lopengl32 -limm32 -lcomdlg32 -lole32 -lssl -lcrypto -lbcrypt -lws2_32 -lurlmon -lcrypt32 -ldwmapi -lgdiplus -lpthread"

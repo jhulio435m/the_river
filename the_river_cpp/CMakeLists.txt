@@ -84,6 +84,11 @@ add_library(river_client_core STATIC
     src/client/app_ui.cpp
     src/client/attachment_utils.cpp
     src/client/chat_client.cpp
+    src/client/chat_client_attachments.cpp
+    src/client/chat_client_auth.cpp
+    src/client/chat_client_keys.cpp
+    src/client/chat_client_lines.cpp
+    src/client/chat_client_private.cpp
     src/client/chat_state.cpp
     src/client/command_processor.cpp
     ${CLIENT_PLATFORM_SRCS}

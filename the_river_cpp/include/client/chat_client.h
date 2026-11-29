@@ -135,6 +135,50 @@ private:
 
     void NetworkLoop();
     void ReceiveLoop(SocketHandle sock);
+
+    // ---- Server line routing (chat_client_lines.cpp) -----------------------
+    enum class LineFlow { Continue, Disconnect };
+    enum class LineMatch { Exact, Prefix, Notice };  // Notice: "SYSTEM:" line containing token
+    // `rest` is the text after a Prefix token (empty for other matches).
+    using LineHandler = LineFlow (ChatClient::*)(const std::string& line, const std::string& rest);
+    struct LineRoute {
+        LineMatch match;
+        const char* token;
+        const char* logName;  // diagnostics label (nullptr: not logged)
+        LineHandler handler;
+    };
+    static const LineRoute kLineRoutes[];
+    LineFlow DispatchServerLine(const std::string& line);
+    LineFlow RejectUnprovenServer();
+    LineFlow OnPingLine(const std::string& line, const std::string& rest);
+    LineFlow OnPongLine(const std::string& line, const std::string& rest);
+    LineFlow OnRoomMessageLine(const std::string& line, const std::string& rest);
+    LineFlow OnHistoryMessageLine(const std::string& line, const std::string& rest);
+    LineFlow OnHistoryBeginLine(const std::string& line, const std::string& rest);
+    LineFlow OnHistoryEndLine(const std::string& line, const std::string& rest);
+    LineFlow OnPm2Line(const std::string& line, const std::string& rest);
+    LineFlow OnPmxLine(const std::string& line, const std::string& rest);
+    LineFlow OnKeyLine(const std::string& line, const std::string& rest);
+    LineFlow OnKeyChangedLine(const std::string& line, const std::string& rest);
+    LineFlow OnAttachOfferLine(const std::string& line, const std::string& rest);
+    LineFlow OnSessionLine(const std::string& line, const std::string& rest);
+    LineFlow OnAuthChallengeLine(const std::string& line, const std::string& rest);
+    LineFlow OnAuthOkLine(const std::string& line, const std::string& rest);
+    LineFlow OnFirstLoginNotice(const std::string& line, const std::string& rest);
+    LineFlow OnAccessGrantedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnUplinkBanner(const std::string& line, const std::string& rest);
+    LineFlow OnObsoleteClientNotice(const std::string& line, const std::string& rest);
+    LineFlow OnUpdatedReconnectNotice(const std::string& line, const std::string& rest);
+    LineFlow OnUpdatedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnBadCredentialsNotice(const std::string& line, const std::string& rest);
+    LineFlow OnHwidMismatchNotice(const std::string& line, const std::string& rest);
+    LineFlow OnAccessBlockedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnChangeFailedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnSessionTerminatedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnKeyLookupLimitNotice(const std::string& line, const std::string& rest);
+    LineFlow OnServerCloseNotice(const std::string& line, const std::string& rest);
+    LineFlow OnKeyRejectedNotice(const std::string& line, const std::string& rest);
+
     int SendRawLine(const std::string& payload);
     bool HandleAttachmentBroadcast(const std::string& line);
     bool HandleAttachmentPrivateControl(const std::string& sender,

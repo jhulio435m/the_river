@@ -16,7 +16,7 @@ RUNTIME_SRC="src/client/platform_runtime.cpp"
 CLIENT_PLATFORM_SRC="src/client/ui_glfw.cpp src/client/file_picker_linux.cpp"
 IMGUI_SRC="imgui_src/imgui.cpp imgui_src/imgui_draw.cpp imgui_src/imgui_tables.cpp imgui_src/imgui_widgets.cpp imgui_src/backends/imgui_impl_glfw.cpp imgui_src/backends/imgui_impl_opengl3.cpp"
 
-CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_linux.cpp $RUNTIME_SRC"
+CLIENT_SRC="$CLIENT_PLATFORM_SRC src/client/app_ui.cpp src/client/chat_state.cpp src/client/chat_client.cpp src/client/chat_client_attachments.cpp src/client/chat_client_auth.cpp src/client/chat_client_keys.cpp src/client/chat_client_lines.cpp src/client/chat_client_private.cpp src/client/command_processor.cpp src/client/ui_sections.cpp src/client/attachment_utils.cpp src/client/image_preview_linux.cpp $RUNTIME_SRC"
 
 PKG_CFLAGS="$(pkg-config --cflags glfw3 2>/dev/null || true)"
 GLFW_LIBS="$(pkg-config --libs glfw3 2>/dev/null || echo -lglfw)"
