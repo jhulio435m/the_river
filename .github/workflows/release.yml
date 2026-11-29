@@ -82,7 +82,7 @@ jobs:
         run: |
           sed -i 's#^Server = https://mirror.msys2.org/#Server = https://repo.msys2.org/#' \
             /etc/pacman.d/mirrorlist.mingw /etc/pacman.d/mirrorlist.msys
-          pacman --noconfirm -Syu
+          pacman --noconfirm -Sy  # refresh only: a pacman self-upgrade closes the shell and fails the step
 
       - name: Install Windows dependencies
         shell: msys2 {0}
