@@ -54,6 +54,14 @@ void ChatState::SetCredentialChangePending(bool value) {
     credentialChangePending_.store(value);
 }
 
+bool ChatState::NeedsEnrollmentCode() const {
+    return needsEnrollmentCode_.load();
+}
+
+void ChatState::SetNeedsEnrollmentCode(bool value) {
+    needsEnrollmentCode_.store(value);
+}
+
 std::string ChatState::StatusDetail() const {
     return StatusDetail(true);
 }

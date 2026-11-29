@@ -35,6 +35,7 @@
 #include "client/command_processor.h"
 #include "client/terminal_sanitize.h"
 #include "common/base64.h"
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/net_platform.h"
 #include "common/scram.h"
@@ -78,6 +79,12 @@ int RunDriver() {
             std::istringstream r(rest);
             r >> u >> p;
             std::cout << "RET|" << client.SendLogin(u, p) << "\n";
+        } else if (op == "login-enroll") {  // what the login screen does with the enrollment-code field
+            std::string u, p, code;
+            std::istringstream r(rest);
+            r >> u >> p >> code;
+            const bool ok = client.SetPendingEnrollmentCode(code) && client.SendLogin(u, p);
+            std::cout << "RET|" << ok << "\n";
         } else if (op == "change") {
             std::string u, p;
             std::istringstream r(rest);
@@ -113,7 +120,7 @@ int RunDriver() {
             std::cout << "RET|" << ok << "\n";
         } else if (op == "state") {
             std::cout << "STATE|conn=" << static_cast<int>(st.GetConnectionState()) << "|auth=" << st.IsAuthenticated()
-                      << "|err=" << st.LastError() << "|newmsg=" << st.ConsumeNewMessageFlag()
+                      << "|enroll=" << st.NeedsEnrollmentCode() << "|err=" << st.LastError() << "|newmsg=" << st.ConsumeNewMessageFlag()
                       << "|id=" << st.CurrentIdentity() << "|status_en=" << st.StatusDetail(false)
                       << "|status_es=" << st.StatusDetail(true) << "|err_en=" << st.LastError(false) << "|\n";
         } else if (op == "dump") {
@@ -464,9 +471,12 @@ private:
 };
 
 // ---- SCRAM on the fake-server side
-// Banner, AUTH_START, challenge, AUTH_PROOF verification. Returns the auth message.
-std::string FakeHandshake(int c, const river::scram::Credential& cred, const std::string& user, const std::string& tag) {
-    SendText(c, "SYSTEM: UPLINK ESTABLISHED. PROTO=2");
+// Banner (unless the link is already up), AUTH_START, challenge, AUTH_PROOF
+// verification (SCRAM proof and Ed25519 device signature, as the server checks
+// them). Returns the auth message; `proofOut` receives the AUTH_PROOF fields.
+std::string FakeHandshake(int c, const river::scram::Credential& cred, const std::string& user, const std::string& tag,
+                          std::vector<std::string>* proofOut = nullptr, bool sendBanner = true) {
+    if (sendBanner) SendText(c, "SYSTEM: UPLINK ESTABLISHED. PROTO=2");
     const std::string start = RecvText(c, 10000);
     auto parts = Split(start);
     CHECK(parts.size() == 5 && parts[0] == "[AUTH_START]" && parts[1] == "2" && parts[2] == user &&
@@ -478,12 +488,19 @@ std::string FakeHandshake(int c, const river::scram::Credential& cred, const std
     SendText(c, "AUTH_CHALLENGE2:" + combined + ":" + cred.saltHex + ":" + std::to_string(cred.iterations));
     const std::string proofLine = RecvText(c, 10000);
     auto p = Split(proofLine);
+    if (proofOut) *proofOut = p;
     const std::string am =
         river::scram::BuildAuthMessage(user, parts[3], cn, combined, cred.saltHex, cred.iterations);
     std::string proof;
-    const bool ok = p.size() == 5 && p[0] == "[AUTH_PROOF]" && p[1] == user && p[3] == combined &&
-                    b64::DecodeToString(p[4], proof) && river::scram::VerifyClientProof(cred, am, proof);
-    CHECK(ok, tag + " AUTH_PROOF verifies against the server-side SCRAM check");
+    const bool ok = (p.size() == 7 || p.size() == 8) && p[0] == "[AUTH_PROOF]" && p[1] == user &&
+                    p[3] == combined && b64::DecodeToString(p[4], proof) &&
+                    river::scram::VerifyClientProof(cred, am, proof);
+    CHECK(ok, tag + " AUTH_PROOF verifies against the server-side SCRAM check (" + proofLine + ")");
+    std::string devPub, devSig;
+    const bool devOk = p.size() >= 7 && b64::DecodeToString(p[5], devPub) &&
+                       devPub.size() == river::device::kPublicKeyBytes && b64::DecodeToString(p[6], devSig) &&
+                       river::device::Verify(devPub, river::device::LoginMessage(am), devSig);
+    CHECK(devOk, tag + " AUTH_PROOF carries a device key and an Ed25519 signature over LoginMessage(AuthMessage)");
     return am;
 }
 
@@ -716,6 +733,72 @@ void RunFakeTests() {
         CHECK(!isTwoFactorState(d.State()), "F8 no 2FA screen for an unproven server");
         d.Quit();
         CloseFd(c);
+    }
+    {  // F9: device key file, DISPOSITIVO NO AUTORIZADO -> enrollment code, code sent once
+        FakeListener fake;
+        Driver d("f9", Hwid(9));
+        int c = fake.Accept();
+        const std::string keyPath = d.Dir() + "/river_device.key";
+        CHECK(!e2e::FileExists(keyPath), "F9 no device key before the first login");
+        d.Cmd("login alice CorrectHorse123");
+        std::vector<std::string> p;
+        FakeHandshake(c, cred, "alice", "F9", &p);
+        river::device::DeviceKey key;
+        bool created = true;
+        const bool loaded = e2e::FileExists(keyPath) && river::device::LoadOrCreate(keyPath, key, created) && !created;
+        CHECK(loaded && p.size() == 7 && p[5] == b64::EncodeString(key.pub32),
+              "F9 first login creates river_device.key in the client dir and signs with it (no code field)");
+        SendText(c, "SYSTEM: DISPOSITIVO NO AUTORIZADO.");
+        CHECK(d.WaitState([](const std::string& l) {
+                  return Contains(l, "|enroll=1|") && Contains(l, "|auth=0|") &&
+                         Contains(l, "|err=Este equipo no esta registrado para la cuenta. Pide al admin un codigo de alta "
+                                     "(/newdevice)") &&
+                         Contains(l, "|err_en=This device is not registered for the account.");
+              }),
+              "F9 DISPOSITIVO NO AUTORIZADO -> enrollment-code input with a bilingual error\n" + d.State());
+        CHECK(RecvText(c, 800).empty(), "F9 no automatic retry after an unauthorized device");
+        // Same link: the next login starts a fresh AUTH_START and carries the code.
+        CHECK(d.CmdRet("login-enroll alice CorrectHorse123 bad:code") == "RET|0", "F9 unsendable code rejected locally");
+        d.Cmd("login-enroll alice CorrectHorse123 abcde-fghjk");
+        FakeHandshake(c, cred, "alice", "F9 with code", &p, false);
+        CHECK(p.size() == 8 && p[7] == "abcde-fghjk", "F9 enrollment code sent as the 7th field");
+        SendText(c, "SYSTEM: DISPOSITIVO NO AUTORIZADO.");  // wrong code
+        CHECK(d.WaitState([](const std::string& l) { return Contains(l, "|enroll=1|"); }), "F9 still asks for a code");
+        d.Cmd("login alice CorrectHorse123");
+        const std::string am = FakeHandshake(c, cred, "alice", "F9 retry", &p, false);
+        CHECK(p.size() == 7, "F9 a used code is not sent again (" + std::to_string(p.size()) + " fields)");
+        SendText(c, "AUTH_OK:" + ServerSigB64(cred, am));
+        SendText(c, "SYSTEM: Equipo registrado para alice (huella " + river::device::Fingerprint(key.pub32) + ").");
+        SendText(c, "SYSTEM: ACCESO CONCEDIDO.");
+        SendText(c, "SESSION:9");
+        CHECK(d.WaitAuth(5000), "F9 authenticated");
+        CHECK(d.WaitText("SYSTEM: Equipo registrado para alice (huella ", 5000), "F9 'Equipo registrado' notice in the feed");
+        CHECK(Contains(d.State(), "|enroll=0|"), "F9 enrollment input hidden after a verified AUTH_OK");
+        d.Cmd("cmd /fingerprint device");
+        CHECK(d.WaitText("SYSTEM: Huella de este equipo: " + river::device::Fingerprint(key.pub32), 5000),
+              "F9 /fingerprint device prints this device's key fingerprint");
+        d.Quit();
+        CloseFd(c);
+    }
+    {  // F10: corrupt device key -> no login at all, file kept
+        const std::string dir = e2e::MakeTempDir("river_e2e_drv_f10_");
+        e2e::WriteFile(dir + "/river_device.key", "not a device key\n");
+        FakeListener fake;
+        Driver d("f10", Hwid(10), dir);
+        int c = fake.Accept();
+        SendText(c, "SYSTEM: UPLINK ESTABLISHED. PROTO=2");
+        SleepMs(400);
+        const std::string ret = d.CmdRet("login alice CorrectHorse123");
+        const std::string l = RecvText(c, 1500);
+        CHECK(ret == "RET|0" && l.empty(), "F10 corrupt river_device.key -> nothing sent (" + ret + ", " + l + ")");
+        const std::string st = d.State();
+        CHECK(Contains(st, "|err=El archivo de clave del equipo river_device.key esta danado.") &&
+                  Contains(st, "|err_en=The device key file river_device.key is damaged."),
+              "F10 bilingual damaged-key error: " + st);
+        CHECK(e2e::ReadFile(dir + "/river_device.key") == "not a device key\n", "F10 corrupt file not overwritten");
+        d.Quit();
+        CloseFd(c);
+        if (e2e::g_failures == 0) e2e::RemoveTree(dir);
     }
 }
 
@@ -1101,8 +1184,12 @@ void RunFakeOfflineTests() {
 }
 
 // ---------------------------------------------------------------- real server scenarios
+// Every admin session shares this dir: the admin account's first login enrolls
+// its river_device.key, and any other device would need a /newdevice code.
+std::string g_adminDir;
+
 void RunRealScenario() {
-    Driver adm("admin", Hwid(10));
+    Driver adm("admin", Hwid(10), g_adminDir);
     adm.Cmd("login admin AdminPassword123");
     CHECK(adm.WaitAuth(20000), "R admin login via SCRAM against real server");
     adm.Cmd("cmd /newuser");
@@ -1247,7 +1334,6 @@ void RunRealScenario() {
     if (e2e::g_failures == 0) {
         e2e::RemoveTree(keepA);
         e2e::RemoveTree(bobDir);
-        e2e::RemoveTree(adm.Dir());
     }
 }
 
@@ -1267,9 +1353,11 @@ std::string RecvUntil(int s, const std::function<bool(const std::string&)>& pred
     return "";
 }
 
-// Connects and authenticates; returns the socket after FIRST LOGIN (firstLogin)
-// or ACCESO CONCEDIDO, -1 on failure.
-int RawLogin(int port, const std::string& user, const std::string& pass, const std::string& hwid, bool firstLogin) {
+// Connects and authenticates, signing with `device` (the server refuses
+// unsigned logins once the account has a device); returns the socket after
+// FIRST LOGIN (firstLogin) or ACCESO CONCEDIDO, -1 on failure.
+int RawLogin(int port, const std::string& user, const std::string& pass, const std::string& hwid, bool firstLogin,
+             const river::device::DeviceKey& device) {
     int s = e2e::ConnectLocal(port);
     if (s < 0) return -1;
     timeval tv{10, 0};
@@ -1293,10 +1381,13 @@ int RawLogin(int port, const std::string& user, const std::string& pass, const s
         close(s);
         return -1;
     }
-    SendText(s, "[AUTH_PROOF]:" + user + ":" + hwid + ":" + p[1] + ":" + b64::EncodeString(proof));
+    const std::string devSig = river::device::Sign(device, river::device::LoginMessage(am));
+    SendText(s, "[AUTH_PROOF]:" + user + ":" + hwid + ":" + p[1] + ":" + b64::EncodeString(proof) + ":" +
+                    b64::EncodeString(device.pub32) + ":" + b64::EncodeString(devSig));
     const std::string want = firstLogin ? "FIRST LOGIN" : "ACCESO CONCEDIDO";
     const std::string ok = RecvUntil(s, [&](const std::string& l) {
-        return Contains(l, want) || Contains(l, "INCORRECTAS") || Contains(l, "BLOQUEADO") || Contains(l, "HWID");
+        return Contains(l, want) || Contains(l, "INCORRECTAS") || Contains(l, "BLOQUEADO") || Contains(l, "HWID") ||
+               Contains(l, "DISPOSITIVO NO AUTORIZADO");
     }, 8000);
     if (!Contains(ok, want)) {
         close(s);
@@ -1308,8 +1399,12 @@ int RawLogin(int port, const std::string& user, const std::string& pass, const s
 // Creates n users through admin /newuser (several admin sessions: the message budget is per connection).
 std::vector<std::string> CreateUsers(int port, int n) {
     std::vector<std::string> names;
+    // The admin's enrolled device (created by the admin driver's first login).
+    river::device::DeviceKey adminDevice;
+    bool created = false;
+    if (!river::device::LoadOrCreate(g_adminDir + "/river_device.key", adminDevice, created) || created) return names;
     while (static_cast<int>(names.size()) < n) {
-        int s = RawLogin(port, "admin", "AdminPassword123", Hwid(10), false);
+        int s = RawLogin(port, "admin", "AdminPassword123", Hwid(10), false, adminDevice);
         if (s < 0) break;
         const int batch = std::min(50, n - static_cast<int>(names.size()));
         for (int i = 0; i < batch; ++i) SendText(s, "[MSG]:" + b64::EncodeString("/newuser"));
@@ -1351,7 +1446,10 @@ void RunRealManySenders(int port) {
             for (int i = w; i < kSenders; i += 4) {
                 const std::string name = "snd" + std::to_string(100 + i);
                 const std::string hwid = Hwid(100 + i);
-                int s = RawLogin(port, initial[i + 1], "InitialPass12345", hwid, true);
+                // A new account: its first (signed) login enrolls this device.
+                river::device::DeviceKey device;
+                if (!river::device::Generate(device)) continue;
+                int s = RawLogin(port, initial[i + 1], "InitialPass12345", hwid, true, device);
                 if (s < 0) continue;
                 river::scram::Credential cred;
                 river::scram::MakeCredential("SenderPassword" + std::to_string(i), cred);
@@ -1419,7 +1517,7 @@ void RunRealManySenders(int port) {
 // Real client + real server: /2fa on with the QR data, then a new login that
 // needs the 6-digit code.
 void RunRealTwoFactor() {
-    Driver adm("admin2fa", Hwid(40));
+    Driver adm("admin2fa", Hwid(40), g_adminDir);
     adm.Cmd("login admin AdminPassword123");
     CHECK(adm.WaitAuth(20000), "T admin login");
     adm.Cmd("cmd /newuser");
@@ -1471,8 +1569,97 @@ void RunRealTwoFactor() {
     CHECK(d.WaitAuth(15000), "T the authenticator code completes the login");
 }
 
+// Real client + real server: a second installation (own river_device.key) is
+// refused until the admin issues a /newdevice code and the user types it.
+void RunRealDeviceEnrollment() {
+    Driver adm("admindev", Hwid(50), g_adminDir);
+    adm.Cmd("login admin AdminPassword123");
+    CHECK(adm.WaitAuth(20000), "D admin login (same device as before: no code needed)");
+    // Another admin device is refused, like any account's.
+    {
+        Driver other("admin_other", Hwid(51));
+        other.Cmd("login admin AdminPassword123");
+        CHECK(other.WaitState([](const std::string& l) { return Contains(l, "|enroll=1|"); }, 20000),
+              "D admin from an unknown device -> DISPOSITIVO NO AUTORIZADO");
+        other.Quit();
+        if (e2e::g_failures == 0) e2e::RemoveTree(other.Dir());
+    }
+    // Lines seen so far (an earlier /newuser in this admin dir is not ours).
+    const std::size_t skip = adm.Logs().size();
+    adm.Cmd("cmd /newuser");
+    std::string user;
+    for (int i = 0; i < 60 && user.empty(); ++i) {
+        adm.Cmd("dump");
+        SleepMs(150);
+        const auto logs = adm.Logs();
+        for (std::size_t k = skip; k < logs.size(); ++k) {
+            const std::size_t p = logs[k].find("NUEVO USUARIO: ");
+            if (p != std::string::npos) user = logs[k].substr(p + 15, logs[k].find(' ', p + 15) - (p + 15));
+        }
+    }
+    CHECK(!user.empty(), "D /newuser");
+    if (user.empty()) return;
+
+    auto first = std::make_unique<Driver>("erin1", Hwid(52));
+    first->Cmd("login " + user + " InitialPass12345");
+    first->WaitState([](const std::string& l) { return Contains(l, "|conn=4|"); }, 20000);
+    first->Cmd("change erin ErinPassword1234");
+    CHECK(first->WaitState([](const std::string& l) { return Contains(l, "|auth=1|") && Contains(l, "|id=erin|"); },
+                           30000),
+          "D erin authenticated on her first device (auto-enrolled)");
+    CHECK(e2e::FileExists(first->Dir() + "/river_device.key"), "D first device has river_device.key");
+    const std::string firstDir = first->Dir();
+    first->Quit();
+    first.reset();
+
+    Driver second("erin2", Hwid(53));
+    second.Cmd("login erin ErinPassword1234");
+    CHECK(second.WaitState([](const std::string& l) {
+              return Contains(l, "|enroll=1|") && Contains(l, "|auth=0|") && Contains(l, "no esta registrado");
+          }, 20000),
+          "D second device refused -> enrollment-code input\n" + second.State());
+    river::device::DeviceKey secondKey;
+    bool created = true;
+    CHECK(river::device::LoadOrCreate(second.Dir() + "/river_device.key", secondKey, created) && !created,
+          "D second device created its own river_device.key");
+
+    const std::size_t skip2 = adm.Logs().size();
+    adm.Cmd("cmd /newdevice erin");
+    std::string code;
+    const std::string marker = "CODIGO DE ALTA para erin: ";
+    for (int i = 0; i < 60 && code.empty(); ++i) {
+        adm.Cmd("dump");
+        SleepMs(150);
+        const auto logs = adm.Logs();
+        for (std::size_t k = skip2; k < logs.size(); ++k) {
+            const std::size_t p = logs[k].find(marker);
+            if (p != std::string::npos) code = logs[k].substr(p + marker.size(), logs[k].find(' ', p + marker.size()) -
+                                                                                  (p + marker.size()));
+        }
+    }
+    CHECK(code.size() == 11 && code[5] == '-', "D admin /newdevice erin prints a one-time code (" + code + ")");
+    if (code.empty()) return;
+
+    // Same link (the server keeps it open after the refusal).
+    CHECK(second.CmdRet("login-enroll erin ErinPassword1234 " + code) == "RET|1", "D login with the code sent");
+    CHECK(second.WaitAuth(20000), "D second device logs in with the enrollment code\n" + second.LastLogs(8));
+    const std::string fp = river::device::Fingerprint(secondKey.pub32);
+    CHECK(second.WaitText("SYSTEM: Equipo registrado para erin (huella " + fp + ")", 5000),
+          "D 'Equipo registrado' notice with this device's fingerprint");
+    CHECK(Contains(second.State(), "|enroll=0|"), "D enrollment input gone after the login");
+    second.Cmd("cmd /fingerprint device");
+    CHECK(second.WaitText("Huella de este equipo: " + fp, 5000), "D /fingerprint device matches the enrolled key");
+    second.Quit();
+    adm.Quit();
+    if (e2e::g_failures == 0) {
+        e2e::RemoveTree(firstDir);
+        e2e::RemoveTree(second.Dir());
+    }
+}
+
 void RunRealTests(const std::string& serverBin) {
     const std::string dir = e2e::MakeTempDir("river_e2e_client_srv_");
+    g_adminDir = e2e::MakeTempDir("river_e2e_drv_admin_");
     const int port = e2e::FreePort();
     e2e::ChildOptions opt;
     opt.argv = {e2e::AbsolutePath(serverBin)};
@@ -1498,6 +1685,7 @@ void RunRealTests(const std::string& serverBin) {
     if (up) RunRealScenario();
     if (up) RunRealManySenders(port);
     if (up) RunRealTwoFactor();
+    if (up) RunRealDeviceEnrollment();
     const int rc = e2e::TerminateChild(server.pid, 10000);
     CHECK(rc == 0, "R server exits 0 on SIGTERM (got " + std::to_string(rc) + ")");
     if (e2e::g_failures != 0) {
@@ -1505,6 +1693,7 @@ void RunRealTests(const std::string& serverBin) {
                   << e2e::TailLines(e2e::ReadFile(dir + "/server.out"), 30) << std::endl;
     } else {
         e2e::RemoveTree(dir);
+        e2e::RemoveTree(g_adminDir);
     }
 }
 

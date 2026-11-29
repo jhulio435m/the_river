@@ -15,6 +15,7 @@
 
 #include "client/terminal_sanitize.h"
 #include "common/base64.h"
+#include "common/device_key.h"
 #include "common/protocol/wire.h"
 #include "common/scram.h"
 #include "common/security_utils.h"
@@ -167,15 +168,37 @@ bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::strin
         return false;
     }
 
+    // Like the GUI client, every login is signed with this installation's
+    // device key (river_device.key in the working directory).
+    river::device::DeviceKey deviceKey;
+    bool deviceKeyCreated = false;
+    if (!river::device::LoadOrCreate(river::device::FileName(), deviceKey, deviceKeyCreated)) {
+        Fatal("ERROR: El archivo " + river::device::FileName() +
+              " esta danado. Restauralo, o borralo y pide un codigo de alta (/newdevice).");
+        return false;
+    }
+    if (deviceKeyCreated) {
+        std::cout << "\033[1;32m[*] Clave de este equipo generada (huella "
+                  << river::device::Fingerprint(deviceKey.pub32) << ").\033[0m" << std::endl;
+    }
+
     const std::string hwid = MakeStableMachineId();
-    const std::string clientNonce = river::scram::RandomNonceHex(16);
-    if (clientNonce.empty()) {
+    std::string clientNonce;
+    // A fresh AUTH_START on the same link (the server allows it before AUTH_OK).
+    auto startHandshake = [&]() {
+        clientNonce = river::scram::RandomNonceHex(16);
+        if (clientNonce.empty()) return false;
+        SendAdminLine(sock, "[AUTH_START]:2:" + user + ":" + hwid + ":" + clientNonce);
+        return true;
+    };
+    if (!startHandshake()) {
         Fatal("ERROR: No se pudo generar el nonce de autenticacion.");
         return false;
     }
-    SendAdminLine(sock, "[AUTH_START]:2:" + user + ":" + hwid + ":" + clientNonce);
 
     std::string expectedServerSig;
+    std::string enrollCode;  // admin /newdevice code, sent with the next proof only
+    int enrollAttempts = 0;
     bool verified = false;
     for (int i = 0; i < 40; ++i) {
         if (!ReadProtocolLine(sock, line)) {
@@ -219,8 +242,17 @@ bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::strin
                 Fatal("ERROR: Derivacion de clave fallida.");
                 return false;
             }
+            const std::string deviceSig = river::device::Sign(deviceKey, river::device::LoginMessage(authMessage));
+            if (deviceSig.size() != river::device::kSignatureBytes) {
+                Fatal("ERROR: No se pudo firmar con la clave del equipo.");
+                return false;
+            }
             SendAdminLine(sock, "[AUTH_PROOF]:" + user + ":" + hwid + ":" + combined + ":" +
-                                    river::base64::EncodeString(proof));
+                                    river::base64::EncodeString(proof) + ":" +
+                                    river::base64::EncodeString(deviceKey.pub32) + ":" +
+                                    river::base64::EncodeString(deviceSig) +
+                                    (enrollCode.empty() ? "" : ":" + enrollCode));
+            enrollCode.clear();
             continue;
         }
         if (line.rfind("AUTH_OK:", 0) == 0) {
@@ -261,13 +293,46 @@ bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::strin
             SendAdminLine(sock, std::string("[AUTH_TOTP]:") + (sixDigits ? "" : "backup:") + code);
             continue;
         }
+        if (IsNotice(line, "DISPOSITIVO NO AUTORIZADO") && !verified) {
+            // Right password, unknown device: ask for the one-time code and
+            // retry on this link (the server closes after 3 failed proofs).
+            if (++enrollAttempts > 2) {
+                Fatal(Safe(line));
+                return false;
+            }
+            Fatal("Este equipo no esta registrado para " + Safe(user) + " (huella " +
+                  river::device::Fingerprint(deviceKey.pub32) + ").");
+            std::cout << "\033[1;32mCODIGO DE ALTA para este equipo (pidelo con /newdevice): \033[0m";
+            std::string code;
+            std::getline(std::cin, code);
+            const std::vector<std::string> words = river::protocol::SplitWhitespace(code);
+            code = words.empty() ? "" : words[0];
+            if (code.empty() || code.size() > 32 ||
+                code.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") !=
+                    std::string::npos) {
+                Fatal("ERROR: Codigo de alta vacio o invalido.");
+                return false;
+            }
+            enrollCode = code;
+            expectedServerSig.clear();
+            if (!startHandshake()) {
+                Fatal("ERROR: No se pudo generar el nonce de autenticacion.");
+                return false;
+            }
+            continue;
+        }
+        if (IsNotice(line, "Equipo registrado")) {
+            std::cout << "\033[1;32m[*] " << Safe(line.substr(8)) << "\033[0m" << std::endl;
+            continue;
+        }
         if (line.rfind("RESUME:", 0) == 0) continue;  // the console never resumes sessions
         if (IsNotice(line, "FIRST LOGIN")) {
             Fatal("Primer acceso: cambia el identificador y la clave desde el cliente grafico antes de usar la consola.");
             return false;
         }
         if (IsNotice(line, "CREDENCIALES INCORRECTAS") || IsNotice(line, "ACCESO BLOQUEADO") ||
-            IsNotice(line, "HWID NO RECONOCIDO") || IsNotice(line, "CLIENTE OBSOLETO")) {
+            IsNotice(line, "HWID NO RECONOCIDO") || IsNotice(line, "CLIENTE OBSOLETO") ||
+            IsNotice(line, "DISPOSITIVO NO AUTORIZADO")) {
             Fatal(Safe(line));
             return false;
         }

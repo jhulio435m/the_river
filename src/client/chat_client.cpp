@@ -54,6 +54,7 @@ void ChatClient::Logout() {
         std::lock_guard<std::mutex> lock(reloginMutex_);
         WipeString(pendingLoginUser_);
         WipeString(pendingLoginPass_);
+        WipeString(pendingEnrollCode_);
     }
     ResetAuthExchange();
     ClearE2EState(false);

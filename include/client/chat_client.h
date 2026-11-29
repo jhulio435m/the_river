@@ -16,6 +16,7 @@
 
 #include "client/attachment_types.h"
 #include "client/chat_state.h"
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/net_platform.h"
 
@@ -86,6 +87,13 @@ public:
     // /trust <user>: accepts a changed peer key (re-pins it) and flushes the
     // messages and uploads held for that peer.
     void TrustPeerKey(const std::string& user);
+    // /fingerprint device: this installation's device key (river_device.key),
+    // what the admin sees in /devices.
+    void ShowDeviceFingerprint();
+    // One-time code from admin /newdevice, sent with the next login proof only
+    // (cleared once used, whatever the answer). Empty clears it; false (and
+    // nothing pending) for a code that cannot be sent.
+    bool SetPendingEnrollmentCode(const std::string& code);
 
     // Two-factor authentication (chat_client_auth.cpp).
     // Answers "2FA REQUIRED" with a 6-digit code, or a backup code.
@@ -181,6 +189,7 @@ private:
     LineFlow OnUpdatedNotice(const std::string& line, const std::string& rest);
     LineFlow OnBadCredentialsNotice(const std::string& line, const std::string& rest);
     LineFlow OnHwidMismatchNotice(const std::string& line, const std::string& rest);
+    LineFlow OnDeviceUnauthorizedNotice(const std::string& line, const std::string& rest);
     LineFlow OnAccessBlockedNotice(const std::string& line, const std::string& rest);
     LineFlow OnChangeFailedNotice(const std::string& line, const std::string& rest);
     LineFlow OnSessionTerminatedNotice(const std::string& line, const std::string& rest);
@@ -237,6 +246,9 @@ private:
 
     // v2 authentication (PROTOCOL_V2.md section 2).
     void ResetAuthExchange();
+    // Loads river_device.key once (creating it on first use) into deviceKey_.
+    // False if the file exists but is corrupt: it is never replaced silently.
+    bool EnsureDeviceKey();
     bool SendAuthProof(const std::string& challengeLine);
     bool VerifyAuthOk(const std::string& line);
     void FailAuthFatal(const UiText& reason);
@@ -324,6 +336,13 @@ private:
     // credentials): answers "2FA REQUIRED" on an automatic reconnect.
     std::string resumeToken_;
     bool resumeAttempted_ = false;  // this connection already tried the token
+    // Enrollment code for the next AUTH_PROOF (guarded by reloginMutex_).
+    std::string pendingEnrollCode_;
+
+    // This installation's device key, signs every login (PROTOCOL_V2.md "Device keys").
+    mutable std::mutex deviceKeyMutex_;
+    bool deviceKeyLoaded_ = false;
+    river::device::DeviceKey deviceKey_;
 
     // 0 = banner not seen yet, 1 = PROTO=2 banner, 2 = incompatible server.
     std::atomic<int> bannerState_{0};

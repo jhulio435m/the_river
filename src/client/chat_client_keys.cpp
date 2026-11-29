@@ -12,6 +12,7 @@
 #include "client/attachment_utils.h"
 #include "client/platform_runtime.h"
 #include "common/base64.h"
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/protocol/messages.h"
 #include "common/scram.h"
@@ -560,4 +561,18 @@ void ChatClient::ShowFingerprint(const std::string& user) {
     }
     state_.AddSystemLog("SYSTEM: Solicitando la clave publica de " + user + "...");
     RequestPeerKey(user);
+}
+
+void ChatClient::ShowDeviceFingerprint() {
+    // Loads (or creates) the key that the next login will sign with.
+    if (!EnsureDeviceKey()) {
+        state_.AddSystemLog("SYSTEM: El archivo " + river::device::FileName() + " esta danado.");
+        return;
+    }
+    std::string pub;
+    {
+        std::lock_guard<std::mutex> lock(deviceKeyMutex_);
+        pub = deviceKey_.pub32;
+    }
+    state_.AddSystemLog("SYSTEM: Huella de este equipo: " + river::device::Fingerprint(pub));
 }

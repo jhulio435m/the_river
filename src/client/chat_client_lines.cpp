@@ -38,6 +38,7 @@ const ChatClient::LineRoute ChatClient::kLineRoutes[] = {
     {LineMatch::Notice, "ACTUALIZADO", "ACTUALIZADO SIMPLE", &ChatClient::OnUpdatedNotice},
     {LineMatch::Notice, "CREDENCIALES INCORRECTAS", "CREDENCIALES INCORRECTAS", &ChatClient::OnBadCredentialsNotice},
     {LineMatch::Notice, "HWID NO RECONOCIDO", "HWID NO RECONOCIDO", &ChatClient::OnHwidMismatchNotice},
+    {LineMatch::Notice, "DISPOSITIVO NO AUTORIZADO", "DISPOSITIVO NO AUTORIZADO", &ChatClient::OnDeviceUnauthorizedNotice},
     {LineMatch::Notice, "ACCESO BLOQUEADO", "ACCESO BLOQUEADO", &ChatClient::OnAccessBlockedNotice},
     {LineMatch::Notice, "KICKED BY ADMIN", "SESSION TERMINATED", &ChatClient::OnSessionTerminatedNotice},
     {LineMatch::Notice, "SESION REEMPLAZADA", "SESSION TERMINATED", &ChatClient::OnSessionTerminatedNotice},
@@ -306,6 +307,26 @@ ChatClient::LineFlow ChatClient::OnHwidMismatchNotice(const std::string&, const 
     state_.SetLastError(UiText("This machine does not match the authorized HWID.",
                                "Esta maquina no coincide con el HWID autorizado."));
     state_.AddSystemLog("SYSTEM: HWID NO RECONOCIDO.");
+    return LineFlow::Continue;
+}
+
+// Right password, but this installation's device key is not enrolled for the
+// account. The link stays open: the next login (with the admin's /newdevice
+// code) starts a fresh AUTH_START on it. "Equipo registrado ..." after a
+// successful enrollment needs no route: it lands in the feed as a notice.
+ChatClient::LineFlow ChatClient::OnDeviceUnauthorizedNotice(const std::string&, const std::string&) {
+    ForgetSessionCredentials();
+    ResetAuthExchange();
+    state_.SetAuthActionPending(false);
+    state_.SetConnectionState(ConnState::TOR_READY);
+    state_.SetNeedsEnrollmentCode(true);
+    state_.SetStatusDetail(UiText("Tor channel ready. This device is not registered.",
+                                  "Canal Tor listo. Este equipo no esta registrado."));
+    state_.SetLastError(UiText("This device is not registered for the account. Ask the admin for an enrollment "
+                               "code (/newdevice) and type it below.",
+                               "Este equipo no esta registrado para la cuenta. Pide al admin un codigo de alta "
+                               "(/newdevice) y escribelo abajo."));
+    state_.AddSystemLog("SYSTEM: DISPOSITIVO NO AUTORIZADO.");
     return LineFlow::Continue;
 }
 

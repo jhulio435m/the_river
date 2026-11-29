@@ -12,6 +12,7 @@
 #include "client/attachment_utils.h"
 #include "client/platform_runtime.h"
 #include "common/base64.h"
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/protocol/messages.h"
 #include "common/scram.h"
@@ -21,6 +22,21 @@
 #include "src/client/chat_client_internal.h"
 
 using namespace river::client_detail;
+
+namespace {
+
+// Six ASCII digits (a TOTP code) or an "xxxxx-xxxxx" backup or enrollment
+// code; nothing that could break the ':'-separated line.
+bool IsSendableCode(const std::string& code) {
+    if (code.empty() || code.size() > 32) return false;
+    for (char c : code) {
+        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 void ChatClient::SetCurrentUser(const std::string& user) {
     std::lock_guard<std::mutex> lock(identityMutex_);
@@ -68,6 +84,28 @@ void ChatClient::ResetAuthExchange() {
     resumeAttempted_ = false;
 }
 
+bool ChatClient::EnsureDeviceKey() {
+    std::lock_guard<std::mutex> lock(deviceKeyMutex_);
+    if (deviceKeyLoaded_) return true;
+    bool created = false;
+    if (!river::device::LoadOrCreate(river::device::FileName(), deviceKey_, created)) return false;
+    deviceKeyLoaded_ = true;
+    AppendClientLog(created ? "Device key created" : "Device key loaded");
+    if (created) {
+        state_.AddSystemLog("SYSTEM: Clave de este equipo generada (huella " +
+                            river::device::Fingerprint(deviceKey_.pub32) + ").");
+    }
+    return true;
+}
+
+bool ChatClient::SetPendingEnrollmentCode(const std::string& code) {
+    const bool valid = code.empty() || IsSendableCode(code);
+    std::lock_guard<std::mutex> lock(reloginMutex_);
+    WipeString(pendingEnrollCode_);
+    if (valid) pendingEnrollCode_ = code;
+    return valid;
+}
+
 bool ChatClient::SendAuthProof(const std::string& challengeLine) {
     // AUTH_CHALLENGE2:<combinedNonceHex>:<saltHex>:<iter>
     const std::vector<std::string> parts = SplitByDelimiter(challengeLine, ':');
@@ -81,6 +119,7 @@ bool ChatClient::SendAuthProof(const std::string& challengeLine) {
     std::string pass;
     std::string hwid;
     std::string clientNonce;
+    std::string enrollCode;
     {
         std::lock_guard<std::mutex> lock(reloginMutex_);
         if (pendingLoginUser_.empty() || pendingLoginPass_.empty() || authClientNonce_.empty()) return false;
@@ -90,6 +129,9 @@ bool ChatClient::SendAuthProof(const std::string& challengeLine) {
         clientNonce = authClientNonce_;
         // One challenge per AUTH_START: a replayed or second challenge fails.
         authClientNonce_.clear();
+        // Single use: a refused code is not resent on the next attempt.
+        enrollCode = pendingEnrollCode_;
+        WipeString(pendingEnrollCode_);
     }
 
     bool ok = combined.size() == clientNonce.size() + 32 &&
@@ -99,23 +141,46 @@ bool ChatClient::SendAuthProof(const std::string& challengeLine) {
               river::scram::IsValidIterations(iterations);
     std::string proof;
     std::string expectedSig;
+    std::string authMessage;
     if (ok) {
-        const std::string authMessage =
-            river::scram::BuildAuthMessage(user, hwid, clientNonce, combined, saltHex, iterations);
+        authMessage = river::scram::BuildAuthMessage(user, hwid, clientNonce, combined, saltHex, iterations);
         ok = !authMessage.empty() &&
              river::scram::ComputeClientProof(pass, saltHex, iterations, authMessage, proof, expectedSig);
     }
     WipeString(pass);
-    if (!ok) return false;
+    // The device signature covers this exchange (both nonces), so the server
+    // can tell this installation apart and a captured one cannot be replayed.
+    std::string devicePub;
+    std::string deviceSig;
+    if (ok) {
+        std::lock_guard<std::mutex> lock(deviceKeyMutex_);
+        ok = deviceKeyLoaded_;
+        if (ok) {
+            devicePub = deviceKey_.pub32;
+            deviceSig = river::device::Sign(deviceKey_, river::device::LoginMessage(authMessage));
+            ok = deviceSig.size() == river::device::kSignatureBytes;
+        }
+    }
+    if (!ok) {
+        WipeString(proof);
+        WipeString(expectedSig);
+        WipeString(enrollCode);
+        return false;
+    }
 
     {
         std::lock_guard<std::mutex> lock(reloginMutex_);
         authExpectedServerSig_ = expectedSig;
     }
     WipeString(expectedSig);
-    const bool sent = SendRawLine("[AUTH_PROOF]:" + user + ":" + hwid + ":" + combined + ":" +
-                                  river::base64::EncodeString(proof)) >= 0;
+    std::string line = "[AUTH_PROOF]:" + user + ":" + hwid + ":" + combined + ":" +
+                       river::base64::EncodeString(proof) + ":" + river::base64::EncodeString(devicePub) + ":" +
+                       river::base64::EncodeString(deviceSig);
+    if (!enrollCode.empty()) line += ":" + enrollCode;
+    const bool sent = SendRawLine(line) >= 0;
     WipeString(proof);
+    WipeString(line);
+    WipeString(enrollCode);
     return sent;
 }
 
@@ -131,7 +196,11 @@ bool ChatClient::VerifyAuthOk(const std::string& line) {
     const bool ok = river::base64::DecodeToString(line.substr(8), received) &&
                     river::scram::VerifyServerSignature(expected, received);
     WipeString(expected);
-    if (ok) authVerified_.store(true);
+    if (ok) {
+        authVerified_.store(true);
+        // The server accepted this device (known or just enrolled).
+        state_.SetNeedsEnrollmentCode(false);
+    }
     return ok;
 }
 
@@ -186,6 +255,18 @@ bool ChatClient::SendLogin(const std::string& user, const std::string& pass) {
     if (user.empty() || user.size() > 64 || user.find_first_of(":|\r\n") != std::string::npos || pass.empty()) {
         state_.SetAuthActionPending(false);
         state_.SetLastError(UiText("Invalid ID or key.", "Identificador o clave invalidos."));
+        return false;
+    }
+    // Every login is signed with the device key: without it the proof is
+    // never sent (a corrupt file is left for the user to inspect).
+    if (!EnsureDeviceKey()) {
+        state_.SetAuthActionPending(false);
+        state_.SetLastError(UiText(std::string("The device key file ") + river::device::FileName() +
+                                       " is damaged. Restore it from a backup, or delete it and ask the admin "
+                                       "for an enrollment code (/newdevice).",
+                                   std::string("El archivo de clave del equipo ") + river::device::FileName() +
+                                       " esta danado. Restauralo desde una copia, o borralo y pide al admin un "
+                                       "codigo de alta (/newdevice)."));
         return false;
     }
     state_.SetAuthActionPending(true);
@@ -260,21 +341,6 @@ bool ChatClient::SendFirstLoginChange(const std::string& newUser, const std::str
 }
 
 // ---- Two-factor authentication -------------------------------------------------
-
-namespace {
-
-// Six ASCII digits (a TOTP code) or an "xxxxx-xxxxx" backup code; nothing
-// that could break the ':'-separated line.
-bool IsSendableCode(const std::string& code) {
-    if (code.empty() || code.size() > 32) return false;
-    for (char c : code) {
-        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
-        if (!ok) return false;
-    }
-    return true;
-}
-
-}  // namespace
 
 bool ChatClient::SendTotpCode(const std::string& code, bool backupCode) {
     // Only after a verified AUTH_OK: a fake server never sees the code.

@@ -83,9 +83,9 @@ void ProcessLocalCommand(ChatClient& client,
     }
 
     if (cmd == "/help" || cmd == "/?") {
-        state.AddSystemLog("Commands: /clear /help /users /ping /msg <user> <text> /r <text> /fingerprint [user] /trust <user> /2fa on|off /logout");
+        state.AddSystemLog("Commands: /clear /help /users /ping /msg <user> <text> /r <text> /fingerprint [user|device] /trust <user> /2fa on|off /logout");
         state.AddSystemLog("  /msg (/pm, /w) sends an end-to-end encrypted private message; /r replies to the last one.");
-        state.AddSystemLog("  /fingerprint shows your key fingerprint, or <user>'s; compare it with them over another channel.");
+        state.AddSystemLog("  /fingerprint shows your key fingerprint, or <user>'s; compare it with them over another channel. /fingerprint device shows this device's key (what the admin sees in /devices).");
         state.AddSystemLog("  /trust <user> accepts <user>'s changed key (after checking its fingerprint) and sends the messages held for them.");
         state.AddSystemLog("  /2fa on enables a second factor (scan the QR with an authenticator app); /2fa off <code> disables it.");
         state.AddSystemLog("  Up/Down recall sent lines, Tab completes nicknames.");
@@ -146,7 +146,11 @@ void ProcessLocalCommand(ChatClient& client,
         std::string extra;
         SplitCommand(rest, target, extra);
         if (!extra.empty()) {
-            state.AddSystemLog("SYSTEM: Usage: /fingerprint [user]");
+            state.AddSystemLog("SYSTEM: Usage: /fingerprint [user | device]");
+            return;
+        }
+        if (target == "device") {
+            client.ShowDeviceFingerprint();
             return;
         }
         client.ShowFingerprint(target);

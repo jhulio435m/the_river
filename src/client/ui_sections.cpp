@@ -321,9 +321,12 @@ void RenderLoginScreen(ChatClient& client,
     const bool compactLayout = IsCompactLayout(width);
     const float panelWidth = ClampPanelWidth(width, 440.0f);
     const float buttonHeight = compactLayout ? 48.0f : 40.0f;
+    // Shown once the server refused this device: the admin's /newdevice code.
+    const bool askEnrollCode = state.NeedsEnrollmentCode();
+    const float panelHeight = askEnrollCode ? 350.0f : 300.0f;
 
-    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - 150.0f));
-    ImGui::BeginChild("##AccessPanel", ImVec2(panelWidth, 300), true);
+    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - panelHeight * 0.5f));
+    ImGui::BeginChild("##AccessPanel", ImVec2(panelWidth, panelHeight), true);
     ImGui::TextColored(palette.bbsMagenta, "%s",
                        Tr(uiState, "CHARON SUITE // ACCESS TERMINAL", "CHARON SUITE // TERMINAL DE ACCESO"));
     ImGui::Separator();
@@ -339,6 +342,11 @@ void RenderLoginScreen(ChatClient& client,
     if (focusLoginPass) ImGui::SetKeyboardFocusHere();
     submitLogin |= ImGui::InputText("##PW", uiState.pass, 32,
                                     ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+    if (askEnrollCode) {
+        ImGui::TextWrapped("%s", Tr(uiState, "Enrollment code:", "Codigo de alta:"));
+        submitLogin |= ImGui::InputText("##ENROLL", uiState.enrollCode, sizeof(uiState.enrollCode),
+                                        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+    }
     ImGui::Spacing();
 
     const std::string user = TrimCopy(uiState.user);
@@ -349,7 +357,17 @@ void RenderLoginScreen(ChatClient& client,
     if (ImGui::Button(Tr(uiState, "ESTABLISH UPLINK", "ESTABLECER ENLACE"), ImVec2(-1, buttonHeight))) submitLogin = true;
     if (!canSubmit) ImGui::EndDisabled();
 
-    if (submitLogin && canSubmit) client.SendLogin(user, pass);
+    if (submitLogin && canSubmit) {
+        // The code goes with this login only; the field is cleared either way.
+        const std::string enrollCode = askEnrollCode ? TrimCopy(uiState.enrollCode) : std::string();
+        std::memset(uiState.enrollCode, 0, sizeof(uiState.enrollCode));
+        if (client.SetPendingEnrollmentCode(enrollCode)) {
+            client.SendLogin(user, pass);
+        } else {
+            state.SetLastError(UiText("Invalid enrollment code (expected xxxxx-xxxxx).",
+                                      "Codigo de alta invalido (formato xxxxx-xxxxx)."));
+        }
+    }
 
     ImGui::Spacing();
     DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));

@@ -29,6 +29,10 @@ public:
     bool IsCredentialChangePending() const;
     void SetCredentialChangePending(bool value);
 
+    // The server refused this device: the login screen asks for an enrollment code.
+    bool NeedsEnrollmentCode() const;
+    void SetNeedsEnrollmentCode(bool value);
+
     // Without a language: the Spanish text (the protocol/feed language).
     std::string StatusDetail() const;
     std::string StatusDetail(bool spanish) const;
@@ -90,6 +94,7 @@ private:
     std::atomic<bool> mustChangeCredentials_{false};
     std::atomic<bool> authActionPending_{false};
     std::atomic<bool> credentialChangePending_{false};
+    std::atomic<bool> needsEnrollmentCode_{false};
     std::atomic<bool> newMessage_{false};
 
     mutable std::mutex uiStateMutex_;

@@ -16,6 +16,8 @@ struct ClientUiState {
     char totpCode[32] = "";
     bool totpUseBackup = false;
     char totpConfirm[16] = "";
+    // Device enrollment code from admin /newdevice (shown after DISPOSITIVO NO AUTORIZADO).
+    char enrollCode[32] = "";
     bool spanishUi = false;
     bool autoScroll = true;
     bool usersPanelOpen = false;
