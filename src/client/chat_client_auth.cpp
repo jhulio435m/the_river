@@ -153,7 +153,7 @@ void ChatClient::FailAuthFatal(const UiText& reason) {
     state_.SetMustChangeCredentials(false);
     state_.SetLastError(reason);
     state_.AddSystemLog("SYSTEM: " + reason.es);
-    CloseCurrentSocket();
+    DetachCurrentSocket(false);  // ReceiveLoop stops; NetworkLoop closes the descriptor
 }
 
 void ChatClient::SetStickyAuthError(const UiText& reason) {

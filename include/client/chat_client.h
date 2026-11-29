@@ -220,7 +220,15 @@ private:
     void RememberSessionCredentials();
     void ForgetSessionCredentials();
     bool ConsumeRememberedCredentials(std::string& user, std::string& pass);
+    // Only NetworkLoop (the thread that owns the descriptor) closes it.
     void CloseCurrentSocket();
+    // Any thread: shuts the link down and detaches it from socket_ without
+    // closing the descriptor (ReceiveLoop may still be inside recv() on it;
+    // NetworkLoop closes it when the loop returns). graceful = shutdown the
+    // write side only, so lines already sent (e.g. [LOGOUT]) are delivered
+    // and the server closes, instead of a reset that may drop them.
+    void DetachCurrentSocket(bool graceful);
+    bool IsCurrentSocket(SocketHandle sock) const;
     std::string CurrentUser() const;
     void SetCurrentUser(const std::string& user);
     void QueueAutoLogin(const std::string& user, const std::string& pass);

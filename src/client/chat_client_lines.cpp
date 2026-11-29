@@ -457,7 +457,9 @@ ChatClient::LineFlow ChatClient::OnTotpBackupLine(const std::string&, const std:
 }
 
 ChatClient::LineFlow ChatClient::OnResumeTokenLine(const std::string&, const std::string& rest) {
-    if (rest.empty() || rest.size() > 128) return LineFlow::Continue;
+    // Only for the session being established or running: a token still in
+    // flight after /logout must not bring the session back.
+    if (rest.empty() || rest.size() > 128 || !authVerified_.load()) return LineFlow::Continue;
     std::lock_guard<std::mutex> lock(reloginMutex_);
     resumeToken_ = rest;
     return LineFlow::Continue;

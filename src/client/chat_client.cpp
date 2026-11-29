@@ -38,7 +38,7 @@ void ChatClient::Start() {
 
 void ChatClient::Stop() {
     stopRequested_.store(true);
-    CloseCurrentSocket();
+    DetachCurrentSocket(false);
     if (networkThread_.joinable()) networkThread_.join();
     ReapFinishedUploads(true);
     ClearE2EState(false);
@@ -60,7 +60,7 @@ void ChatClient::Logout() {
     SetCurrentUser("");
     state_.SetLastPrivatePeer("");
     state_.AddSystemLog("SYSTEM: Sesion cerrada localmente.");
-    CloseCurrentSocket();
+    DetachCurrentSocket(true);
 }
 
 void ChatClient::RememberSessionCredentials() {
@@ -119,6 +119,22 @@ int ChatClient::SendRawLine(const std::string& payload) {
 
     AppendClientLog("SendRawLine ok bytes=" + std::to_string(framePayload.size()));
     return static_cast<int>(framePayload.size());
+}
+
+void ChatClient::DetachCurrentSocket(bool graceful) {
+    std::lock_guard<std::mutex> lock(socketMutex_);
+    if (!IsSocketValid(socket_)) return;
+#ifdef _WIN32
+    shutdown(socket_, graceful ? SD_SEND : SD_BOTH);
+#else
+    shutdown(socket_, graceful ? SHUT_WR : SHUT_RDWR);
+#endif
+    socket_ = kInvalidSocket;
+}
+
+bool ChatClient::IsCurrentSocket(SocketHandle sock) const {
+    std::lock_guard<std::mutex> lock(socketMutex_);
+    return socket_ == sock;
 }
 
 void ChatClient::CloseCurrentSocket() {
@@ -187,7 +203,16 @@ void ChatClient::ReceiveLoop(SocketHandle sock) {
     SetSocketRecvTimeout(sock, timings.pollSec);
     auto lastFrameAt = std::chrono::steady_clock::now();
     bool keepaliveSent = false;
+    std::chrono::steady_clock::time_point detachedAt{};
     while (!stopRequested_.load()) {
+        if (!IsCurrentSocket(sock)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (detachedAt == std::chrono::steady_clock::time_point{}) {
+                detachedAt = now;
+            } else if (now - detachedAt > std::chrono::seconds(3)) {
+                break;  // the server did not close: give up waiting
+            }
+        }
         // Key requests made while handling a burst of lines (e.g. the offline
         // PMs after login) are coalesced: they go out as batch KEY_GET lines
         // once no further line arrives within kKeyBatchWindowMs, the window
@@ -259,6 +284,9 @@ void ChatClient::ReceiveLoop(SocketHandle sock) {
         }
         lastFrameAt = std::chrono::steady_clock::now();
         keepaliveSent = false;
+        // Detached by /logout: keep reading until the server closes (so the
+        // close is clean) but do not act on what still arrives.
+        if (!IsCurrentSocket(sock)) continue;
 
         if (frameType == kFrameTypeAttachmentChunk) {
             HandleAttachmentChunkFrame(line);
@@ -354,7 +382,18 @@ void ChatClient::NetworkLoop() {
         tlsOnReceiveThread = true;
         ReceiveLoop(sock);
         tlsOnReceiveThread = false;
-        CloseCurrentSocket();
+        // This thread owns `sock`: close it here, whether or not another
+        // thread detached it meanwhile (Logout/Stop/FailAuthFatal).
+        {
+            std::lock_guard<std::mutex> lock(socketMutex_);
+            if (socket_ == sock) socket_ = kInvalidSocket;
+        }
+#ifdef _WIN32
+        shutdown(sock, SD_BOTH);
+#else
+        shutdown(sock, SHUT_RDWR);
+#endif
+        CloseSocketHandle(sock);
         connGeneration_.fetch_add(1);  // aborts uploads still streaming to the old link
         ClearQueuedUploads();
         FailPendingIncomingAttachments("Enlace perdido durante la transferencia del adjunto.");
