@@ -32,6 +32,7 @@ CirculoServer/
 
 # Runtime data (client): identity keys are private, never commit them
 river_identity_*.key
+river_device.key
 river_known_keys.txt
 river_seen_ids.txt
 river_client.cfg

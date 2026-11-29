@@ -108,7 +108,7 @@ for _ in $(seq 1 50); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sl
 
 mkdir -p "$WORK/server" "$WORK/alice" "$WORK/bob" "$WORK/admin"
 (cd "$WORK/server" && exec env -u THE_RIVER_NEW_USER_PASSWORD \
-    THE_RIVER_AES_KEY="$AES_KEY" THE_RIVER_ADMIN_BOOTSTRAP_PASSWORD="$ADMIN_PASS" \
+    THE_RIVER_AES_KEY="$AES_KEY" THE_RIVER_ADMIN_BOOTSTRAP_PASSWORD="$ADMIN_PASS" THE_RIVER_ADMIN_2FA=optional \
     THE_RIVER_DB="$WORK/server/demo.db" THE_RIVER_LOG="$WORK/server/chat_history.log" \
     THE_RIVER_PORT="$SERVER_PORT" "$BUILD_DIR/the_river_server" >"$WORK/server/server.log" 2>&1) &
 PIDS+=($!)

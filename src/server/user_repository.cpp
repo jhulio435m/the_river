@@ -957,9 +957,16 @@ bool UserRepository::ExecWithTextLocked(const char* sql, const std::string& a, c
 }
 
 bool UserRepository::HasTotp(const std::string& username) {
-    std::string secret;
-    long long lastStep = 0;
-    return GetTotp(username, secret, lastStep);
+    // Only whether 2FA is configured, not whether the secret still opens:
+    // after a THE_RIVER_AES_KEY rotation the secret is unreadable, and the
+    // account must stay behind the second factor (backup codes still work;
+    // /reset2fa re-enables plain logins) instead of silently dropping it.
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (db_ == nullptr) return false;
+    Stmt st(db_, "SELECT 1 FROM user_totp WHERE username=?;");
+    if (!st.ok()) return false;
+    st.Text(1, username);
+    return st.Step() == SQLITE_ROW;
 }
 
 bool UserRepository::GetTotp(const std::string& username, std::string& secret, long long& lastStep) {

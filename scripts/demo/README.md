@@ -26,12 +26,12 @@ No Tor, network access or real secrets are needed.
 
 ```bash
 cd the_river
-THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --build   # build, record, write site/media/*
-THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --out /tmp/clips
-THE_RIVER_ADMIN_2FA=optional scripts/demo/record_demo.sh --keep-work   # keep raw captures, logs and DBs
+scripts/demo/record_demo.sh --build   # build, record, write site/media/*
+scripts/demo/record_demo.sh --out /tmp/clips
+scripts/demo/record_demo.sh --keep-work   # keep raw captures, logs and DBs
 ```
 
-The server now refuses admin commands until the admin enables 2FA. The script does not set that up and does not set `THE_RIVER_ADMIN_2FA` either. The server inherits the variable from your shell, so export `THE_RIVER_ADMIN_2FA=optional` as above, or `/newuser` is refused.
+The demo server runs with `THE_RIVER_ADMIN_2FA=optional`, because the scripted admin never enables 2FA and the server otherwise refuses its `/newuser`.
 
 Other settings: `DISPLAY_NUM` (default `:77`), `TYPE_DELAY` in ms per typed character (default 75), and `SHIM_DELAY`, the simulated circuit latency in seconds (default 2.0). A run takes about 3 to 4 minutes. If a step fails, the script prints which one and still cleans up.
 

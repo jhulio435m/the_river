@@ -226,7 +226,7 @@ C: [LOGOUT]
 
 - The secret from `[TOTP_SETUP]` exists only in that connection until it is confirmed. The client shows it as a QR code for `otpauth://totp/TheRiver:<user>?secret=<base32>&issuer=TheRiver&digits=6&period=30` and as text.
 - `RESUME:` is sent before the `2FA ACTIVADA` notice, so a client that reacts to the notice already has the token.
-- The secret is stored encrypted with `THE_RIVER_AES_KEY`. If that key changes, stored secrets can no longer be opened, and those accounts log in without a second factor until they run `/2fa on` again.
+- The secret is stored encrypted with `THE_RIVER_AES_KEY`. If that key changes, stored secrets can no longer be opened. 2FA fails closed: the account still requires the second factor, codes are refused, backup codes (stored as hashes) still work, and `/reset2fa` clears it so the user can enroll again.
 
 ### Admin policy
 

@@ -281,6 +281,22 @@ void TestDevicePolicy() {
     CHECK(!t.AuthorizeDevice("gus", pc, "expiring12", fresh), "enrollment code expires after 7 days");
 }
 
+// Rotating THE_RIVER_AES_KEY makes stored TOTP secrets unreadable. 2FA must
+// fail closed: still required, codes refused, backup codes still work.
+void TestTwoFactorFailsClosedAfterKeyRotation() {
+    Peer t;
+    const std::string secret = Enroll(t, "hal");
+    setenv("THE_RIVER_AES_KEY", "a-different-rotated-key-with-plenty-of-entropy-7", 1);
+    CHECK(t.Repo().HasTotp("hal"), "2FA still on although the secret cannot be opened");
+    t.now = At(kStep, 10);
+    auto& l = t.Open("hal", "hw");
+    t.AuthTotp(l, CodeAt(secret, kStep));
+    CHECK(!l.conn.authed, "a code cannot be verified with an unreadable secret: refused, not skipped");
+    t.AuthTotp(l, "backup:aaaaabbbbb");
+    CHECK(l.conn.authed, "backup codes (stored as hashes) still let the user in");
+    setenv("THE_RIVER_AES_KEY", "handler-test-key-with-plenty-of-entropy-42", 1);
+}
+
 void TestAdminPolicy() {
     Peer t;
     unsetenv("THE_RIVER_ADMIN_2FA");
@@ -305,6 +321,7 @@ int main() {
     TestSetupConfirmDisableAcrossBoundary();
     TestDevicePolicy();
     TestAdminPolicy();
+    TestTwoFactorFailsClosedAfterKeyRotation();
     std::cout << "server handler tests passed (" << g_checks << " checks)\n";
     return 0;
 }
