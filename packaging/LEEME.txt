@@ -1,0 +1,18 @@
+The River - cliente
+
+1. Descomprime la carpeta the_river donde quieras y no separes sus archivos.
+2. Abre tor_data/runtime.env con un editor de texto y pega la direccion
+   .onion que te dio el administrador despues de THE_RIVER_ONION=
+3. Ejecuta the_river_client (Windows: the_river_client.exe). Arranca Tor
+   solo desde tor_bin; la primera conexion puede tardar hasta dos minutos.
+4. Entra con el usuario y la clave inicial que te dio el administrador.
+   Te pedira un nombre y una clave nueva de al menos 12 caracteres.
+5. Recomendado: escribe /2fa on y escanea el QR con tu app de autenticacion.
+
+La primera vez el cliente crea en esta carpeta tus llaves:
+  river_device.key, river_identity_<usuario>.key, river_known_keys.txt
+Haz copia de ellas y no las compartas. Si mueves el programa, mueve la
+carpeta entera. Para usarlo en otro equipo pide al administrador un codigo
+de alta (/newdevice) y escribelo en la pantalla de acceso.
+
+Ayuda dentro del chat: /help

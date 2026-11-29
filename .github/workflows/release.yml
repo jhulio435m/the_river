@@ -9,6 +9,14 @@ on:
 permissions:
   contents: write
 
+# Tor Expert Bundle bundled with the client. The hashes were checked against
+# the Tor Browser Developers signature (key EF6E 286D DA85 EA2A 4BA7 DE68
+# 4E2C 6E87 9329 8290) before being pinned here; bump all three together.
+env:
+  TOR_VERSION: "16.0.3"
+  TOR_SHA256_LINUX: "a3fae0d3c263b81ba09e3446bd2af92bc9f8f6edf5bd8f16ab666c6140dc29f7"
+  TOR_SHA256_WINDOWS: "b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1"
+
 jobs:
   build-linux:
     name: Build Client (Linux)
@@ -39,25 +47,22 @@ jobs:
       - name: Download Tor Expert Bundle (Linux)
         run: |
           mkdir -p tor_dist
-          wget -q https://archive.torproject.org/tor-package-archive/torbrowser/14.0.1/tor-expert-bundle-linux-x86_64-14.0.1.tar.gz -O tor_dist/tor-expert-bundle.tar.gz
+          wget -q "https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_VERSION}/tor-expert-bundle-linux-x86_64-${TOR_VERSION}.tar.gz" -O tor_dist/tor-expert-bundle.tar.gz
+          echo "${TOR_SHA256_LINUX}  tor_dist/tor-expert-bundle.tar.gz" | sha256sum -c -
           tar -xzf tor_dist/tor-expert-bundle.tar.gz -C tor_dist
 
       - name: Package Release
         run: |
-          mkdir -p package_linux/tor_bin
-          cp build/the_river_client package_linux/
-          cp -r assets package_linux/
-          cp tor_dist/tor/tor package_linux/tor_bin/
-          cp tor_dist/tor/libcrypto.so.3 package_linux/tor_bin/
-          cp tor_dist/tor/libevent-2.1.so.7 package_linux/tor_bin/
-          cp tor_dist/tor/libssl.so.3 package_linux/tor_bin/
-          cp tor_dist/tor/libstdc++.so.6 package_linux/tor_bin/
-          cp tor_dist/data/geoip package_linux/tor_bin/
-          cp tor_dist/data/geoip6 package_linux/tor_bin/
-          chmod +x package_linux/tor_bin/tor
-          chmod +x package_linux/the_river_client
+          P=package_linux/the_river
+          mkdir -p "$P/tor_bin/docs"
+          cp build/the_river_client "$P/"
+          cp -r assets packaging/tor_data packaging/LEEME.txt "$P/"
+          cp tor_dist/tor/* "$P/tor_bin/"          # tor + the libraries it ships with
+          cp tor_dist/data/geoip tor_dist/data/geoip6 "$P/tor_bin/"
+          cp tor_dist/docs/tor.txt "$P/tor_bin/docs/LICENSE-tor.txt"
+          chmod +x "$P/tor_bin/tor" "$P/the_river_client"
           cd package_linux
-          zip -r ../the_river_client_linux.zip the_river_client tor_bin assets
+          zip -r ../the_river_client_linux.zip the_river
 
       - name: Upload Linux Zip Artifact
         uses: actions/upload-artifact@v4
@@ -102,20 +107,22 @@ jobs:
         shell: bash
         run: |
           mkdir -p tor_dist
-          curl -sSL https://archive.torproject.org/tor-package-archive/torbrowser/14.0.1/tor-expert-bundle-windows-x86_64-14.0.1.tar.gz -o tor_dist/tor-expert-bundle.tar.gz
+          curl -fsSL "https://archive.torproject.org/tor-package-archive/torbrowser/${TOR_VERSION}/tor-expert-bundle-windows-x86_64-${TOR_VERSION}.tar.gz" -o tor_dist/tor-expert-bundle.tar.gz
+          echo "${TOR_SHA256_WINDOWS}  tor_dist/tor-expert-bundle.tar.gz" | sha256sum -c -
           tar -xzf tor_dist/tor-expert-bundle.tar.gz -C tor_dist
 
       - name: Package Release
         shell: msys2 {0}
         run: |
-          mkdir -p package_windows/tor_bin
-          cp the_river_client.exe package_windows/
-          cp -r assets package_windows/
-          cp tor_dist/tor/tor.exe package_windows/tor_bin/
-          cp tor_dist/data/geoip package_windows/tor_bin/
-          cp tor_dist/data/geoip6 package_windows/tor_bin/
+          P=package_windows/the_river
+          mkdir -p "$P/tor_bin/docs"
+          cp the_river_client.exe "$P/"
+          cp -r assets packaging/tor_data packaging/LEEME.txt "$P/"
+          sed -i 's/$/\r/' "$P/LEEME.txt" "$P/tor_data/runtime.env"   # Notepad-friendly line endings
+          cp tor_dist/tor/tor.exe tor_dist/data/geoip tor_dist/data/geoip6 "$P/tor_bin/"
+          cp tor_dist/docs/tor.txt "$P/tor_bin/docs/LICENSE-tor.txt"
           cd package_windows
-          zip -r ../the_river_client_windows.zip the_river_client.exe tor_bin assets
+          zip -r ../the_river_client_windows.zip the_river
 
       - name: Upload Windows Zip Artifact
         uses: actions/upload-artifact@v4
