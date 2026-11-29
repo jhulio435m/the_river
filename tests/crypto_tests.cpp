@@ -420,6 +420,18 @@ void TestDeviceKey() {
     }
     DeviceKey bad;
     assert(!LoadOrCreate(path, bad, created));  // never silently replaced
+#ifndef _WIN32
+    // Unreadable (or oversized) files are refused too, not treated as missing.
+    {
+        std::ofstream big(path, std::ios::binary | std::ios::trunc);
+        big << std::string(4096, 'x');
+    }
+    assert(!LoadOrCreate(path, bad, created));
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << "river-device-v1\n";
+    chmod(path.c_str(), 0);
+    if (geteuid() != 0) assert(!LoadOrCreate(path, bad, created));
+    chmod(path.c_str(), 0600);
+#endif
     std::remove(path.c_str());
 }
 

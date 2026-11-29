@@ -1,5 +1,8 @@
 #include "common/device_key.h"
 
+#include <filesystem>
+#include <system_error>
+
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -78,6 +81,10 @@ bool LoadOrCreate(const std::string& path, DeviceKey& out, bool& created) {
         Wipe(file);
         return ok;
     }
+    // ReadSmallFile also fails for a file that exists but is unreadable or too
+    // large: only create a key when nothing is there, never over a file.
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) || ec) return false;
     DeviceKey fresh;
     if (!Generate(fresh)) return false;
     std::string content = std::string(kFileMagic) + "\n" + river::base64::EncodeString(fresh.seed32) + "\n";
