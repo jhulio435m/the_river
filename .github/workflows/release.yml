@@ -59,7 +59,7 @@ jobs:
           mkdir -p "$P/tor_data"
           cp -r assets packaging/LEEME.txt "$P/"
           cp packaging/runtime.env "$P/tor_data/runtime.env"   # onion template (filled by the user)
-          cp tor_dist/tor/* "$P/tor_bin/"          # tor + the libraries it ships with
+          find tor_dist/tor -maxdepth 1 -type f -exec cp {} "$P/tor_bin/" \;   # tor + its libraries (no pluggable transports)
           cp tor_dist/data/geoip tor_dist/data/geoip6 "$P/tor_bin/"
           cp tor_dist/docs/tor.txt "$P/tor_bin/docs/LICENSE-tor.txt"
           chmod +x "$P/tor_bin/tor" "$P/the_river_client"
