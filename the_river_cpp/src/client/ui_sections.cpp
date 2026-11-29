@@ -465,6 +465,24 @@ void ResetAttachmentModal(ClientUiState& uiState) {
     uiState.attachmentModalError.clear();
     uiState.attachmentModalLoading = false;
     ReleaseImagePreviewTexture(uiState.attachmentPreviewTexture);
+    uiState.attachmentTextLoaded = false;
+    uiState.attachmentTextTruncated = false;
+    uiState.attachmentText.clear();
+}
+
+constexpr std::size_t kMaxTextPreviewBytes = 256 * 1024;
+
+bool IsTextAttachment(const AttachmentPayload& attachment) {
+    return attachment.kind == AttachmentKind::File && IsTextPreviewable(attachment.displayName);
+}
+
+bool IsAudioAttachment(const AttachmentPayload& attachment) {
+    return attachment.kind == AttachmentKind::File && IsAudioFile(attachment.displayName);
+}
+
+// Attachments that get the preview window instead of going straight to Save As.
+bool HasPreviewWindow(const AttachmentPayload& attachment) {
+    return attachment.kind != AttachmentKind::File || IsTextAttachment(attachment) || IsAudioAttachment(attachment);
 }
 
 // Only our own offers, or received images/videos with a matching allowlisted
@@ -525,13 +543,16 @@ void OpenAttachmentModal(ChatClient& client,
     uiState.attachmentModalError.clear();
     uiState.attachmentModalLoading = false;
     ReleaseImagePreviewTexture(uiState.attachmentPreviewTexture);
+    uiState.attachmentTextLoaded = false;
+    uiState.attachmentTextTruncated = false;
+    uiState.attachmentText.clear();
 }
 
 void HandleAttachmentClick(ChatClient& client,
                            ChatState& state,
                            ClientUiState& uiState,
                            const AttachmentPayload& attachment) {
-    if (attachment.kind == AttachmentKind::File) {
+    if (!HasPreviewWindow(attachment)) {
         SaveAttachmentAs(client, state, attachment);
         return;
     }
@@ -570,6 +591,29 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
                                Tr(uiState,
                                   "Attachment metadata received. Download only when you choose Preview or Save As.",
                                   "Metadatos recibidos. La descarga empieza al elegir Previsualizar o Guardar como."));
+        } else if (IsTextAttachment(attachment)) {
+            // Shown as inert text inside the client; the file is never executed.
+            if (!uiState.attachmentTextLoaded) {
+                std::string textError;
+                if (LoadTextPreview(attachment.localPath, kMaxTextPreviewBytes, uiState.attachmentText,
+                                    uiState.attachmentTextTruncated, textError)) {
+                    uiState.attachmentTextLoaded = true;
+                } else {
+                    uiState.attachmentModalError = textError;
+                }
+            }
+            if (uiState.attachmentTextLoaded) {
+                if (uiState.attachmentTextTruncated)
+                    ImGui::TextColored(ImVec4(0.9f, 0.9f, 0.4f, 1.0f), "%s",
+                                       Tr(uiState, "Showing the first 256 KB. Use Save As for the full file.",
+                                          "Mostrando los primeros 256 KB. Usa Guardar como para el archivo completo."));
+                const ImVec2 display = ImGui::GetIO().DisplaySize;
+                const float width = (display.x * 0.80f < 820.0f) ? display.x * 0.80f : 820.0f;
+                const float height = (display.y * 0.60f < 520.0f) ? display.y * 0.60f : 520.0f;
+                ImGui::InputTextMultiline("##AttachmentText", &uiState.attachmentText[0],
+                                          uiState.attachmentText.size() + 1, ImVec2(width, height),
+                                          ImGuiInputTextFlags_ReadOnly);
+            }
         } else if (attachment.kind == AttachmentKind::Image) {
             std::string previewError;
             if (EnsureImagePreviewTexture(attachment.localPath, uiState.attachmentPreviewTexture, previewError)) {
@@ -588,6 +632,11 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
             } else {
                 uiState.attachmentModalError = previewError;
             }
+        } else if (IsAudioAttachment(attachment) && CanOpenWithShell(state, attachment)) {
+            ImGui::TextWrapped("%s",
+                               Tr(uiState,
+                                  "Audio ready. Use Open to play it with the system player.",
+                                  "Audio listo. Usa Abrir para reproducirlo con el reproductor del sistema."));
         } else if (CanOpenWithShell(state, attachment)) {
             ImGui::TextWrapped("%s",
                                Tr(uiState,
@@ -601,7 +650,7 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
         }
 
         ImGui::Spacing();
-        if (isRemoteAttachment && attachment.kind != AttachmentKind::File) {
+        if (isRemoteAttachment && HasPreviewWindow(attachment)) {
             if (ImGui::Button(Tr(uiState, "Preview", "Previsualizar"), ImVec2(110, 0))) {
                 const std::string previewPath =
                     BuildAttachmentCachePath(attachment.ownerUser, attachment.id, attachment.displayName);
@@ -614,12 +663,15 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
             }
             ImGui::SameLine();
         }
-        if (attachment.kind != AttachmentKind::File && CanOpenWithShell(state, attachment)) {
+        if ((attachment.kind != AttachmentKind::File || IsAudioAttachment(attachment)) &&
+            CanOpenWithShell(state, attachment)) {
             if (ImGui::Button(Tr(uiState, "Open", "Abrir"), ImVec2(110, 0))) {
                 if (!OpenPathWithShell(attachment.localPath))
                     uiState.attachmentModalError =
                         attachment.kind == AttachmentKind::Image
                             ? Tr(uiState, "Could not open the image.", "No se pudo abrir la imagen.")
+                        : IsAudioAttachment(attachment)
+                            ? Tr(uiState, "Could not open the audio.", "No se pudo abrir el audio.")
                             : Tr(uiState, "Could not open the video.", "No se pudo abrir el video.");
             }
             ImGui::SameLine();

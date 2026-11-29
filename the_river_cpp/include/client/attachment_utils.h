@@ -19,5 +19,16 @@ std::string BuildAttachmentCachePath(const std::string& ownerUser,
 // (mp4 mkv webm mov avi m4v) extension matching `kind`. Anything else must not
 // be handed to the system shell ("Open"); offer Save As instead.
 bool IsAttachmentSafeToOpen(AttachmentKind kind, const std::string& path);
+// True when `path` has a plain-text/source extension that the client can show
+// inside its own read-only viewer (never launched through the shell).
+bool IsTextPreviewable(const std::string& path);
+// True when `path` has an audio extension (mp3 ogg oga opus wav flac m4a aac).
+// Audio travels as kind "file" (wire-compatible); the receiver may hand these
+// to the system player, like videos.
+bool IsAudioFile(const std::string& path);
+// Reads up to `maxBytes` of `path` as display text: CR dropped, other control
+// bytes (except \n and \t) shown as '.'. `truncated` is set if the file is larger.
+bool LoadTextPreview(const std::string& path, std::size_t maxBytes, std::string& text, bool& truncated,
+                     std::string& error);
 bool BuildAttachmentDraftFromPath(const std::string& path, AttachmentDraft& draft, std::string& error);
 bool CopyFileBinary(const std::string& sourcePath, const std::string& destinationPath, std::string& error);

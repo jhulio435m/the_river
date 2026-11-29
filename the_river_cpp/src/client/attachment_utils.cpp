@@ -101,6 +101,12 @@ std::string GuessMimeTypeFromPath(const std::string& path) {
     if (ext == ".avi") return "video/x-msvideo";
     if (ext == ".mov") return "video/quicktime";
     if (ext == ".mkv") return "video/x-matroska";
+    if (ext == ".mp3") return "audio/mpeg";
+    if (ext == ".ogg" || ext == ".oga" || ext == ".opus") return "audio/ogg";
+    if (ext == ".wav") return "audio/wav";
+    if (ext == ".flac") return "audio/flac";
+    if (ext == ".m4a") return "audio/mp4";
+    if (ext == ".aac") return "audio/aac";
     if (ext == ".txt" || ext == ".log") return "text/plain";
     if (ext == ".md") return "text/markdown";
     if (ext == ".json") return "application/json";
@@ -191,8 +197,58 @@ bool IsAttachmentSafeToOpen(AttachmentKind kind, const std::string& path) {
     } else if (kind == AttachmentKind::Video) {
         for (const char* allowed : kVideoExts)
             if (ext == allowed) return true;
+    } else if (kind == AttachmentKind::File) {
+        return IsAudioFile(path);
     }
     return false;  // files, executables, scripts, shortcuts...: never launched
+}
+
+bool IsAudioFile(const std::string& path) {
+    static const char* const kAudioExts[] = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".flac", ".m4a", ".aac"};
+    const std::string ext = ExtensionFromPath(path);
+    for (const char* allowed : kAudioExts)
+        if (ext == allowed) return true;
+    return false;
+}
+
+bool IsTextPreviewable(const std::string& path) {
+    static const char* const kTextExts[] = {
+        ".txt", ".log", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml",
+        ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".py", ".js", ".ts", ".java", ".go", ".rs",
+        ".sh", ".ps1", ".bat", ".sql", ".html", ".css", ".lua", ".cmake"};
+    const std::string ext = ExtensionFromPath(path);
+    for (const char* allowed : kTextExts)
+        if (ext == allowed) return true;
+    return false;
+}
+
+bool LoadTextPreview(const std::string& path, std::size_t maxBytes, std::string& text, bool& truncated,
+                     std::string& error) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input.is_open()) {
+        error = "Could not open the file for preview.";
+        return false;
+    }
+    std::string raw(maxBytes + 1, '\0');
+    input.read(&raw[0], static_cast<std::streamsize>(raw.size()));
+    raw.resize(static_cast<std::size_t>(input.gcount()));
+    truncated = raw.size() > maxBytes;
+    if (truncated) raw.resize(maxBytes);
+
+    text.clear();
+    text.reserve(raw.size());
+    for (char c : raw) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (c == '\r') continue;
+        if (u < 0x20 && c != '\n' && c != '\t') {
+            text.push_back('.');
+        } else if (u == 0x7f) {
+            text.push_back('.');
+        } else {
+            text.push_back(c);
+        }
+    }
+    return true;
 }
 
 bool BuildAttachmentDraftFromPath(const std::string& path, AttachmentDraft& draft, std::string& error) {

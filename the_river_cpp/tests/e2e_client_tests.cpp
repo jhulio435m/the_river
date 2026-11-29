@@ -745,6 +745,14 @@ void RunUnitTests() {
               !IsAttachmentSafeToOpen(AttachmentKind::Video, "evil.mp4.exe") &&
               !IsAttachmentSafeToOpen(AttachmentKind::Image, "evil.png "),
           "U open refused when the extension does not match the kind");
+    CHECK(IsAttachmentSafeToOpen(AttachmentKind::File, "song.MP3") &&
+              IsAttachmentSafeToOpen(AttachmentKind::File, "attachments_cache/x_voice.ogg") &&
+              !IsAttachmentSafeToOpen(AttachmentKind::File, "song.mp3.exe") &&
+              !IsAttachmentSafeToOpen(AttachmentKind::Image, "song.mp3"),
+          "U open allowed for audio sent as file, refused for audio.exe");
+    CHECK(IsTextPreviewable("notes.TXT") && IsTextPreviewable("chat.h") && !IsTextPreviewable("tool.exe") &&
+              !IsTextPreviewable("noext"),
+          "U text viewer only for text/source extensions");
 
     // Finding 7: RM1 plaintext format.
     std::string id, payload;

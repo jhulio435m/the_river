@@ -23,6 +23,10 @@ struct ClientUiState {
     std::string attachmentModalError;
     bool attachmentModalLoading = false;
     ImagePreviewTexture attachmentPreviewTexture;
+    // Read-only text viewer for .txt/.h/... attachments (loaded once per open).
+    bool attachmentTextLoaded = false;
+    bool attachmentTextTruncated = false;
+    std::string attachmentText;
 
     // Composer helpers: sent-line history (Up/Down) and nickname completion (Tab).
     std::vector<std::string> inputHistory;
