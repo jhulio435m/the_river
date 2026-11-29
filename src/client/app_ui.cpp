@@ -27,7 +27,10 @@ void ApplyEliteStyle() {
     s.FrameRounding = 0.0f;
     s.ScrollbarRounding = 0.0f;
     s.ChildRounding = 0.0f;
-    s.ItemSpacing = ImVec2(8, 2);
+    s.ItemSpacing = ImVec2(8, 5);
+    s.FramePadding = ImVec2(8, 5);
+    s.FrameBorderSize = 1.0f;  // inputs and checkboxes need a visible edge on black
+    s.DisabledAlpha = 0.45f;
 
     /* OLD CINEMATIC STYLE - Commented out
     s.Colors[ImGuiCol_WindowBg] = ImVec4(0.004f, 0.006f, 0.004f, 1.0f);
@@ -47,7 +50,13 @@ void ApplyEliteStyle() {
     s.Colors[ImGuiCol_Button] = bbsBlue;
     s.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.0f, 0.0f, 0.8f, 1.0f);
     s.Colors[ImGuiCol_ButtonActive] = bbsBlue;
-    s.Colors[ImGuiCol_FrameBg] = ImVec4(0, 0, 0, 1);
+    s.Colors[ImGuiCol_FrameBg] = ImVec4(0.05f, 0.05f, 0.14f, 1.0f);
+    s.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.08f, 0.08f, 0.24f, 1.0f);
+    s.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.10f, 0.10f, 0.30f, 1.0f);
+    s.Colors[ImGuiCol_CheckMark] = bbsLime;
+    s.Colors[ImGuiCol_TextDisabled] = ImVec4(0.62f, 0.62f, 0.70f, 1.0f);
+    s.Colors[ImGuiCol_PopupBg] = ImVec4(0.02f, 0.02f, 0.06f, 1.0f);
+    s.Colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.55f);
     s.Colors[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 1);
     s.Colors[ImGuiCol_Separator] = bbsWhite;
     s.Colors[ImGuiCol_Header] = bbsBlue;

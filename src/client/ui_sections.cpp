@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <initializer_list>
 #include <future>
 #include <cctype>
 #include <cmath>
@@ -162,42 +163,35 @@ std::string TrimCopy(const char* value) {
 }
 
 void DrawInfoBand(const char* label, const std::string& value, const ImVec4& color) {
-    const float wrapWidth = ImGui::GetContentRegionAvail().x - 18.0f;
-    const float compactScale = 0.72f;
-    ImGui::SetWindowFontScale(compactScale);
-    const float labelHeight = ImGui::GetTextLineHeight();
-    const float bodyHeight = ImGui::CalcTextSize(value.c_str(), nullptr, false, wrapWidth / compactScale).y;
-    ImGui::SetWindowFontScale(1.0f);
-
-    const float boxHeight = labelHeight + bodyHeight + 28.0f;
+    // Height follows the wrapped text (a fixed estimate clipped the last line).
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(color.x * 0.12f, color.y * 0.12f, color.z * 0.12f, 0.95f));
-    ImGui::BeginChild(label, ImVec2(0, boxHeight), true, ImGuiWindowFlags_NoScrollbar);
-    ImGui::SetWindowFontScale(compactScale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 3.0f));
+    ImGui::BeginChild(label, ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::SetWindowFontScale(0.82f);
     ImGui::TextColored(color, "%s", label);
     ImGui::TextWrapped("%s", value.c_str());
     ImGui::SetWindowFontScale(1.0f);
     ImGui::EndChild();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 }
 
 void DrawErrorBanner(const std::string& error) {
     if (error.empty()) return;
-    const float wrapWidth = ImGui::GetContentRegionAvail().x - 18.0f;
-    const float compactScale = 0.72f;
-    ImGui::SetWindowFontScale(compactScale);
-    const float titleHeight = ImGui::GetTextLineHeight();
-    const float bodyHeight = ImGui::CalcTextSize(error.c_str(), nullptr, false, wrapWidth / compactScale).y;
-    ImGui::SetWindowFontScale(1.0f);
-
-    const float boxHeight = titleHeight + bodyHeight + 34.0f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.24f, 0.03f, 0.02f, 0.96f));
-    ImGui::BeginChild("##error_banner", ImVec2(0, boxHeight), true, ImGuiWindowFlags_NoScrollbar);
-    ImGui::SetWindowFontScale(compactScale);
-    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.32f, 1.0f), "ULTIMO ERROR");
-    ImGui::Separator();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 3.0f));
+    ImGui::BeginChild("##error_banner", ImVec2(0, 0),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::SetWindowFontScale(0.82f);
+    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.32f, 1.0f), "ERROR");
     ImGui::TextWrapped("%s", error.c_str());
     ImGui::SetWindowFontScale(1.0f);
     ImGui::EndChild();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 }
 
@@ -257,6 +251,72 @@ void RenderConnectionScreen(ChatState& state,
     ImGui::EndChild();
 }
 
+// ---- Access screens (login, first access, second factor) ----------------------
+// One framed panel that grows with its content, a label column so every field
+// starts at the same x, full-width inputs and one primary action.
+
+constexpr ImGuiChildFlags kPanelFlags =
+    ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding;
+
+void BeginAccessPanel(const char* id, float width, float height, float panelWidth, float expectedHeight) {
+    const float top = std::max(HeaderHeightForWidth(width) + 16.0f, (height - expectedHeight) * 0.42f);
+    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, top));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 9.0f));
+    ImGui::BeginChild(id, ImVec2(panelWidth, 0.0f), kPanelFlags, ImGuiWindowFlags_NoScrollbar);
+}
+
+void EndAccessPanel() {
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+}
+
+void PanelTitle(const char* text, const ImVec4& color) {
+    ImGui::TextColored(color, "%s", text);
+    ImGui::Separator();
+}
+
+float LabelColumnWidth(std::initializer_list<const char*> labels) {
+    float widest = 0.0f;
+    for (const char* label : labels) widest = std::max(widest, ImGui::CalcTextSize(label).x);
+    return widest + 14.0f;
+}
+
+bool LabeledInput(const char* label, float labelWidth, const char* id, char* buffer, std::size_t size,
+                  ImGuiInputTextFlags flags) {
+    const float rowStartX = ImGui::GetCursorPosX();  // includes the panel padding
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(rowStartX + labelWidth);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    return ImGui::InputText(id, buffer, size, flags);
+}
+
+bool PrimaryButton(const char* label, bool enabled, float height) {
+    if (!enabled) ImGui::BeginDisabled();
+    const bool pressed = ImGui::Button(label, ImVec2(-FLT_MIN, height));
+    if (!enabled) ImGui::EndDisabled();
+    return pressed && enabled;
+}
+
+// Low-emphasis action (e.g. Cancel): outlined, no fill.
+bool SecondaryButton(const char* label) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.08f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    const bool pressed = ImGui::Button(label, ImVec2(-FLT_MIN, 0));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    return pressed;
+}
+
+void PanelStatus(const ClientUiState& uiState, const std::string& statusDetail, ConnState connState,
+                 const std::string& lastError) {
+    ImGui::Spacing();
+    DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
+    DrawErrorBanner(lastError);
+}
+
 void RenderCredentialChangeScreen(ChatClient& client,
                                   ChatState& state,
                                   ClientUiState& uiState,
@@ -264,51 +324,30 @@ void RenderCredentialChangeScreen(ChatClient& client,
                                   float height,
                                   ConnState connState,
                                   const UiPalette& palette) {
-    const std::string statusDetail = state.StatusDetail(uiState.spanishUi);
-    const std::string lastError = state.LastError(uiState.spanishUi);
     const bool credentialPending = state.IsCredentialChangePending();
-    const bool compactLayout = IsCompactLayout(width);
-    const float panelWidth = ClampPanelWidth(width, 500.0f);
-    const float buttonHeight = compactLayout ? 48.0f : 42.0f;
+    const float buttonHeight = IsCompactLayout(width) ? 46.0f : 38.0f;
+    BeginAccessPanel("##FirstLoginPanel", width, height, ClampPanelWidth(width, 480.0f), 300.0f);
+    PanelTitle(Tr(uiState, "FIRST ACCESS // REQUIRED UPDATE", "PRIMER ACCESO // CAMBIO OBLIGATORIO"), palette.bbsMagenta);
+    ImGui::TextWrapped("%s", Tr(uiState, "Choose your user name and a password of at least 12 characters.",
+                                "Elige tu nombre de usuario y una clave de al menos 12 caracteres."));
 
-    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - 180.0f));
-    ImGui::BeginChild("##FirstLoginPanel", ImVec2(panelWidth, 360), true);
-    ImGui::TextColored(palette.bbsMagenta, "%s",
-                       Tr(uiState, "FIRST ACCESS // REQUIRED UPDATE", "PRIMER ACCESO // CAMBIO OBLIGATORIO"));
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s",
-                       Tr(uiState,
-                          "Set a new identifier and key before entering the chat.",
-                          "Debes definir un nuevo identificador y una nueva clave antes de entrar al chat."));
-    ImGui::Spacing();
-
-    bool submitCredentialChange = false;
-    bool focusNewPass = false;
-    ImGui::Text("%s", Tr(uiState, "NEW IDENT:", "NUEVO ID :"));
-    ImGui::SameLine();
-    focusNewPass = ImGui::InputText("##NEW_ID", uiState.newUser, 32, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::Text("%s", Tr(uiState, "NEW KEY  :", "NUEVA CLAVE:"));
-    ImGui::SameLine();
+    const char* userLabel = Tr(uiState, "NEW USER", "NUEVO USUARIO");
+    const char* passLabel = Tr(uiState, "NEW PASSWORD", "NUEVA CLAVE");
+    const float labelWidth = LabelColumnWidth({userLabel, passLabel});
+    const bool focusNewPass =
+        LabeledInput(userLabel, labelWidth, "##NEW_ID", uiState.newUser, sizeof(uiState.newUser), ImGuiInputTextFlags_EnterReturnsTrue);
     if (focusNewPass) ImGui::SetKeyboardFocusHere();
-    submitCredentialChange |= ImGui::InputText("##NEW_PW", uiState.newPass, 32,
-                                               ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::Spacing();
+    bool submit = LabeledInput(passLabel, labelWidth, "##NEW_PW", uiState.newPass, sizeof(uiState.newPass),
+                               ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
 
     const std::string newUser = TrimCopy(uiState.newUser);
     const std::string newPass = TrimCopy(uiState.newPass);
-    const bool canSubmitCredentialChange = !newUser.empty() && !newPass.empty() && !credentialPending;
+    const bool canSubmit = !newUser.empty() && !newPass.empty() && !credentialPending;
+    submit |= PrimaryButton(Tr(uiState, "UPDATE CREDENTIALS", "ACTUALIZAR CREDENCIALES"), canSubmit, buttonHeight);
+    if (submit && canSubmit) client.SendFirstLoginChange(newUser, newPass);
 
-    if (!canSubmitCredentialChange) ImGui::BeginDisabled();
-    if (ImGui::Button(Tr(uiState, "UPDATE CREDENTIALS", "ACTUALIZAR CREDENCIALES"), ImVec2(-1, buttonHeight))) submitCredentialChange = true;
-    if (!canSubmitCredentialChange) ImGui::EndDisabled();
-
-    if (submitCredentialChange && canSubmitCredentialChange) client.SendFirstLoginChange(newUser, newPass);
-
-    ImGui::Spacing();
-    DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
-    DrawErrorBanner(lastError);
-    ImGui::EndChild();
+    PanelStatus(uiState, state.StatusDetail(uiState.spanishUi), connState, state.LastError(uiState.spanishUi));
+    EndAccessPanel();
 }
 
 void RenderLoginScreen(ChatClient& client,
@@ -318,47 +357,33 @@ void RenderLoginScreen(ChatClient& client,
                        float height,
                        ConnState connState,
                        const UiPalette& palette) {
-    const std::string statusDetail = state.StatusDetail(uiState.spanishUi);
-    const std::string lastError = state.LastError(uiState.spanishUi);
     const bool authPending = state.IsAuthActionPending();
-    const bool compactLayout = IsCompactLayout(width);
-    const float panelWidth = ClampPanelWidth(width, 440.0f);
-    const float buttonHeight = compactLayout ? 48.0f : 40.0f;
+    const float buttonHeight = IsCompactLayout(width) ? 46.0f : 38.0f;
     // Shown once the server refused this device: the admin's /newdevice code.
     const bool askEnrollCode = state.NeedsEnrollmentCode();
-    const float panelHeight = askEnrollCode ? 350.0f : 300.0f;
+    BeginAccessPanel("##AccessPanel", width, height, ClampPanelWidth(width, 440.0f), askEnrollCode ? 330.0f : 250.0f);
+    PanelTitle(Tr(uiState, "CHARON SUITE // ACCESS TERMINAL", "CHARON SUITE // TERMINAL DE ACCESO"), palette.bbsMagenta);
 
-    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - panelHeight * 0.5f));
-    ImGui::BeginChild("##AccessPanel", ImVec2(panelWidth, panelHeight), true);
-    ImGui::TextColored(palette.bbsMagenta, "%s",
-                       Tr(uiState, "CHARON SUITE // ACCESS TERMINAL", "CHARON SUITE // TERMINAL DE ACCESO"));
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    bool submitLogin = false;
-    bool focusLoginPass = false;
-    ImGui::Text("%s", Tr(uiState, "IDENT:", "ID   :"));
-    ImGui::SameLine();
-    focusLoginPass = ImGui::InputText("##ID", uiState.user, 32, ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::Text("%s", Tr(uiState, "KEY  :", "CLAVE:"));
-    ImGui::SameLine();
+    const char* userLabel = Tr(uiState, "USER", "USUARIO");
+    const char* passLabel = Tr(uiState, "PASSWORD", "CLAVE");
+    const char* codeLabel = Tr(uiState, "DEVICE CODE", "CODIGO DE ALTA");
+    const float labelWidth =
+        askEnrollCode ? LabelColumnWidth({userLabel, passLabel, codeLabel}) : LabelColumnWidth({userLabel, passLabel});
+    const bool focusLoginPass =
+        LabeledInput(userLabel, labelWidth, "##ID", uiState.user, sizeof(uiState.user), ImGuiInputTextFlags_EnterReturnsTrue);
     if (focusLoginPass) ImGui::SetKeyboardFocusHere();
-    submitLogin |= ImGui::InputText("##PW", uiState.pass, 32,
+    bool submitLogin = LabeledInput(passLabel, labelWidth, "##PW", uiState.pass, sizeof(uiState.pass),
                                     ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
     if (askEnrollCode) {
-        ImGui::TextWrapped("%s", Tr(uiState, "Enrollment code:", "Codigo de alta:"));
-        submitLogin |= ImGui::InputText("##ENROLL", uiState.enrollCode, sizeof(uiState.enrollCode),
-                                        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+        submitLogin |= LabeledInput(codeLabel, labelWidth, "##ENROLL", uiState.enrollCode, sizeof(uiState.enrollCode),
+                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+        ImGui::TextDisabled("%s", Tr(uiState, "Ask the admin for it (/newdevice).", "Pideselo al admin (/newdevice)."));
     }
-    ImGui::Spacing();
 
     const std::string user = TrimCopy(uiState.user);
     const std::string pass = TrimCopy(uiState.pass);
     const bool canSubmit = !user.empty() && !pass.empty() && !authPending;
-
-    if (!canSubmit) ImGui::BeginDisabled();
-    if (ImGui::Button(Tr(uiState, "ESTABLISH UPLINK", "ESTABLECER ENLACE"), ImVec2(-1, buttonHeight))) submitLogin = true;
-    if (!canSubmit) ImGui::EndDisabled();
+    submitLogin |= PrimaryButton(Tr(uiState, "ESTABLISH UPLINK", "ESTABLECER ENLACE"), canSubmit, buttonHeight);
 
     if (submitLogin && canSubmit) {
         // The code goes with this login only; the field is cleared either way.
@@ -372,10 +397,8 @@ void RenderLoginScreen(ChatClient& client,
         }
     }
 
-    ImGui::Spacing();
-    DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
-    DrawErrorBanner(lastError);
-    ImGui::EndChild();
+    PanelStatus(uiState, state.StatusDetail(uiState.spanishUi), connState, state.LastError(uiState.spanishUi));
+    EndAccessPanel();
 }
 
 void RenderTwoFactorScreen(ChatClient& client,
@@ -385,49 +408,32 @@ void RenderTwoFactorScreen(ChatClient& client,
                            float height,
                            ConnState connState,
                            const UiPalette& palette) {
-    const std::string statusDetail = state.StatusDetail(uiState.spanishUi);
-    const std::string lastError = state.LastError(uiState.spanishUi);
     const bool pending = state.IsAuthActionPending();
-    const bool compactLayout = IsCompactLayout(width);
-    const float panelWidth = ClampPanelWidth(width, 440.0f);
-    const float buttonHeight = compactLayout ? 48.0f : 40.0f;
+    const float buttonHeight = IsCompactLayout(width) ? 46.0f : 38.0f;
+    BeginAccessPanel("##TwoFactorPanel", width, height, ClampPanelWidth(width, 440.0f), 280.0f);
+    PanelTitle(Tr(uiState, "SECOND FACTOR // VERIFICATION", "SEGUNDO FACTOR // VERIFICACION"), palette.bbsMagenta);
+    ImGui::TextWrapped("%s", uiState.totpUseBackup
+                                 ? Tr(uiState, "Type a backup code (xxxxx-xxxxx).", "Escribe un codigo de respaldo (xxxxx-xxxxx).")
+                                 : Tr(uiState, "Type the 6-digit code from your authenticator app.",
+                                      "Escribe el codigo de 6 digitos de tu app de autenticacion."));
 
-    ImGui::SetCursorPos(ImVec2((width - panelWidth) * 0.5f, height * 0.5f - 160.0f));
-    ImGui::BeginChild("##TwoFactorPanel", ImVec2(panelWidth, 320), true);
-    ImGui::TextColored(palette.bbsMagenta, "%s",
-                       Tr(uiState, "SECOND FACTOR // VERIFICATION", "SEGUNDO FACTOR // VERIFICACION"));
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s",
-                       uiState.totpUseBackup
-                           ? Tr(uiState, "Type one of your backup codes (xxxxx-xxxxx). Each works once.",
-                                "Escribe uno de tus codigos de respaldo (xxxxx-xxxxx). Cada uno sirve una vez.")
-                           : Tr(uiState, "Open your authenticator app and type the 6-digit code for The River.",
-                                "Abre tu app de autenticacion y escribe el codigo de 6 digitos de The River."));
-    ImGui::Spacing();
-    ImGui::Text("%s", Tr(uiState, "CODE :", "CODIGO:"));
-    ImGui::SameLine();
+    const char* codeLabel = Tr(uiState, "CODE", "CODIGO");
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    bool submit = ImGui::InputText("##TOTP", uiState.totpCode, sizeof(uiState.totpCode),
-                                   ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+    bool submit = LabeledInput(codeLabel, LabelColumnWidth({codeLabel}), "##TOTP", uiState.totpCode,
+                               sizeof(uiState.totpCode), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
     ImGui::Checkbox(Tr(uiState, "Use a backup code", "Usar un codigo de respaldo"), &uiState.totpUseBackup);
-    ImGui::Spacing();
 
     const std::string code = TrimCopy(uiState.totpCode);
     const bool canSubmit = !code.empty() && !pending;
-    if (!canSubmit) ImGui::BeginDisabled();
-    if (ImGui::Button(Tr(uiState, "VERIFY", "VERIFICAR"), ImVec2(-1, buttonHeight))) submit = true;
-    if (!canSubmit) ImGui::EndDisabled();
+    submit |= PrimaryButton(Tr(uiState, "VERIFY", "VERIFICAR"), canSubmit, buttonHeight);
     if (submit && canSubmit) {
         client.SendTotpCode(code, uiState.totpUseBackup);
         std::memset(uiState.totpCode, 0, sizeof(uiState.totpCode));
     }
-    if (ImGui::Button(Tr(uiState, "Cancel", "Cancelar"), ImVec2(-1, 0))) client.Logout();
+    if (SecondaryButton(Tr(uiState, "Cancel", "Cancelar"))) client.Logout();
 
-    ImGui::Spacing();
-    DrawInfoBand(Tr(uiState, "UPLINK STATUS", "ESTADO DEL ENLACE"), statusDetail, UiStatusColor(connState));
-    DrawErrorBanner(lastError);
-    ImGui::EndChild();
+    PanelStatus(uiState, state.StatusDetail(uiState.spanishUi), connState, state.LastError(uiState.spanishUi));
+    EndAccessPanel();
 }
 
 // Draws `text` as a QR code (black modules on a white quiet zone) at the cursor.
@@ -907,12 +913,12 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
 const char* UiStatusLabel(ConnState state) {
     switch (state) {
         case ConnState::DISCONNECTED: return "OFFLINE";
-        case ConnState::CONNECTING: return "NEGOCIANDO TOR";
-        case ConnState::TOR_READY: return "TOR LISTO";
-        case ConnState::AUTHENTICATING: return "AUTENTICANDO";
-        case ConnState::FIRST_LOGIN_REQUIRED: return "PRIMER ACCESO";
-        case ConnState::UPDATING_CREDENTIALS: return "ACTUALIZANDO";
-        case ConnState::RECONNECTING: return "RECONECTANDO";
+        case ConnState::CONNECTING: return "CONNECTING TOR";
+        case ConnState::TOR_READY: return "TOR READY";
+        case ConnState::AUTHENTICATING: return "AUTHENTICATING";
+        case ConnState::FIRST_LOGIN_REQUIRED: return "FIRST ACCESS";
+        case ConnState::UPDATING_CREDENTIALS: return "UPDATING";
+        case ConnState::RECONNECTING: return "RECONNECTING";
         case ConnState::AUTHENTICATED: return "SECURE";
         case ConnState::TWO_FACTOR_REQUIRED: return "SECOND FACTOR";
     }
@@ -939,10 +945,13 @@ void RenderHeaderBar(ChatState& state, ClientUiState& uiState, float width, cons
     const float headerHeight = HeaderHeightForWidth(width);
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(width, headerHeight), ImColor(palette.bbsBlue));
     ImGui::SetCursorPos(ImVec2(10, 6));
-    ImGui::Text("%s %d <%s>",
-                Tr(uiState, "Active Users", "Usuarios activos"),
-                state.ActiveUserCount(),
-                Tr(uiState, "SECURE UPLINK", "ENLACE SEGURO"));
+    const bool online = state.IsAuthenticated() && state.GetConnectionState() == ConnState::AUTHENTICATED;
+    if (online) {
+        ImGui::Text("%s %d <%s>", Tr(uiState, "Active Users", "Usuarios activos"), state.ActiveUserCount(),
+                    Tr(uiState, "SECURE UPLINK", "ENLACE SEGURO"));
+    } else {
+        ImGui::TextUnformatted("THE RIVER");
+    }
     const std::string currentIdentity = state.CurrentIdentity();
 
     const float langButtonWidth = 48.0f;
@@ -976,12 +985,16 @@ void RenderHeaderBar(ChatState& state, ClientUiState& uiState, float width, cons
     ImGui::SetCursorPos(ImVec2(width - 380, 22));
     ImGui::TextColored(ImVec4(1, 1, 0, 1), "%s",
                        UiStatusLabelForLanguage(state.GetConnectionState(), uiState.spanishUi));
-    ImGui::SameLine(0, 8);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.8f, 0, 0, 1));
-    ImGui::BeginChild("##Busy", ImVec2(64, 18), false);
-    ImGui::Text("%s", Tr(uiState, "LIVE", "ACTIVO"));
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
+    if (online) {
+        // Green "online" tag only once the session is really established.
+        ImGui::SameLine(0, 8);
+        const char* tag = Tr(uiState, "ONLINE", "EN LINEA");
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const ImVec2 size(ImGui::CalcTextSize(tag).x + 12.0f, ImGui::GetTextLineHeight() + 2.0f);
+        ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 140, 60, 255));
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + 6.0f, pos.y + 1.0f));
+        ImGui::TextUnformatted(tag);
+    }
 }
 
 void RenderUnauthenticatedUi(ChatClient& client,
@@ -1191,33 +1204,23 @@ void RenderFooterBar(float width, float height) {
     const float footerHeight = FooterHeightForWidth(width);
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0, height - footerHeight), ImVec2(width, height), ImColor(0.0f, 0.0f, 0.66f, 1.0f));
 
-    std::time_t now = std::time(nullptr);
+    // Local time with its real UTC offset (it used to print a fixed "UTC 0200").
+    const std::time_t now = std::time(nullptr);
+    const std::tm local = *std::localtime(&now);
     char hms[16];
-    char yr[8];
-    char dt[32];
-    std::strftime(hms, sizeof(hms), "%H:%M:%S", std::localtime(&now));
-    std::strftime(yr, sizeof(yr), "%Y", std::localtime(&now));
-    std::strftime(dt, sizeof(dt), "%a %b %d", std::localtime(&now));
-
-    const std::string fullFooter =
-        compactLayout
-            ? std::string(dt) + " " + hms
-            : std::string(hms) + " " + yr + " TZUTC 0200 " + dt + " " + hms + " " + yr + " UTC 0200";
-    const float footerTextWidth = ImGui::CalcTextSize(fullFooter.c_str()).x;
-    ImGui::SetCursorPos(ImVec2((width - footerTextWidth) * 0.5f, height - 32));
-
-    const ImVec4 cyanPale = ImVec4(0.6f, 1.0f, 1.0f, 1.0f);
-    const ImVec4 yellowPale = ImVec4(0.9f, 1.0f, 0.6f, 1.0f);
-
-    if (compactLayout) {
-        ImGui::TextColored(yellowPale, "%s", dt);
-        ImGui::SameLine();
-        ImGui::TextColored(cyanPale, " %s", hms);
-    } else {
-        ImGui::TextColored(cyanPale, "%s %s TZUTC 0200", hms, yr);
-        ImGui::SameLine();
-        ImGui::TextColored(yellowPale, " %s ", dt);
-        ImGui::SameLine();
-        ImGui::TextColored(cyanPale, "%s %s UTC 0200", hms, yr);
+    char date[32];
+    char offset[8];
+    std::strftime(hms, sizeof(hms), "%H:%M:%S", &local);
+    std::strftime(date, sizeof(date), compactLayout ? "%a %d %b" : "%a %d %b %Y", &local);
+    std::strftime(offset, sizeof(offset), "%z", &local);
+    const std::string zone = std::string("UTC") + offset;
+    const std::string footer = std::string(hms) + "   " + date + (compactLayout ? "" : "   " + zone);
+    ImGui::SetCursorPos(ImVec2((width - ImGui::CalcTextSize(footer.c_str()).x) * 0.5f, height - 32));
+    ImGui::TextColored(ImVec4(0.6f, 1.0f, 1.0f, 1.0f), "%s", hms);
+    ImGui::SameLine(0, ImGui::CalcTextSize("   ").x);
+    ImGui::TextColored(ImVec4(0.9f, 1.0f, 0.6f, 1.0f), "%s", date);
+    if (!compactLayout) {
+        ImGui::SameLine(0, ImGui::CalcTextSize("   ").x);
+        ImGui::TextColored(ImVec4(0.6f, 1.0f, 1.0f, 0.8f), "%s", zone.c_str());
     }
 }
