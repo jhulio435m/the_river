@@ -55,3 +55,6 @@ ipch/
 *.suo
 *.user
 compile_commands.json
+
+# Local release packages
+dist/
