@@ -64,4 +64,9 @@ bool SaveIdentity(const std::string& path, const KeyPair& keyPair, const std::st
 // False if the file is missing, malformed or the password is wrong.
 bool LoadIdentity(const std::string& path, const std::string& password, KeyPair& out);
 
+// Key-file helpers shared with common/device_key: atomic replace through a
+// temp file (0600 on POSIX), and a bounded read (false if missing/unreadable).
+bool WriteFileAtomic(const std::string& path, const std::string& data);
+bool ReadSmallFile(const std::string& path, std::size_t maxBytes, std::string& out);
+
 }  // namespace river::e2e

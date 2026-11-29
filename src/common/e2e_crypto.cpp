@@ -240,6 +240,8 @@ bool PasswordKey(const std::string& password, const std::string& salt, std::stri
     return true;
 }
 
+}  // namespace
+
 bool WriteFileAtomic(const std::string& path, const std::string& data) {
     std::string suffix;
     if (!RandomBytes(6, suffix)) return false;
@@ -297,8 +299,6 @@ bool ReadSmallFile(const std::string& path, std::size_t maxBytes, std::string& o
     out.swap(buf);
     return true;
 }
-
-}  // namespace
 
 KeyPair::~KeyPair() {
     Wipe(priv32);

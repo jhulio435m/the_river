@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 
+#include "common/device_key.h"
 #include "common/e2e_crypto.h"
 #include "common/scram.h"
 #include "common/security_utils.h"
@@ -384,7 +385,46 @@ void TestIdentityFile() {
 
 }  // namespace
 
+void TestDeviceKey() {
+    using namespace river::device;
+    DeviceKey a, b;
+    assert(Generate(a) && Generate(b));
+    assert(a.pub32.size() == kPublicKeyBytes && a.seed32.size() == 32 && a.pub32 != b.pub32);
+    const std::string msg = LoginMessage("n=alice,r=abc,s=salt,i=210000");
+    const std::string sig = Sign(a, msg);
+    assert(sig.size() == kSignatureBytes);
+    assert(Verify(a.pub32, msg, sig));
+    assert(!Verify(b.pub32, msg, sig));                      // other device
+    assert(!Verify(a.pub32, LoginMessage("other exchange"), sig));  // other login
+    std::string tampered = sig;
+    tampered[10] = static_cast<char>(tampered[10] ^ 1);
+    assert(!Verify(a.pub32, msg, tampered));
+    assert(!Verify(a.pub32, msg, sig.substr(1)));
+    assert(Fingerprint(a.pub32).size() == 39);
+    assert(FileName("alice") == "river_device_alice.key");
+
+    // File: created once (0600), then loaded unchanged; a corrupt file is refused.
+    const std::string path = TempPath("device.key");
+    DeviceKey first, again;
+    bool created = false;
+    assert(LoadOrCreate(path, first, created) && created);
+#ifndef _WIN32
+    struct stat st {};
+    assert(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+#endif
+    assert(LoadOrCreate(path, again, created) && !created && again.pub32 == first.pub32 && again.seed32 == first.seed32);
+    assert(Verify(first.pub32, msg, Sign(again, msg)));
+    {
+        std::ofstream corrupt(path, std::ios::binary | std::ios::trunc);
+        corrupt << "river-device-v1\nnot base64 !!\n";
+    }
+    DeviceKey bad;
+    assert(!LoadOrCreate(path, bad, created));  // never silently replaced
+    std::remove(path.c_str());
+}
+
 int main() {
+    TestDeviceKey();
     TestScramRoundTrip();
     TestScramMigration();
     TestScramSerialize();

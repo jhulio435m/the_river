@@ -41,6 +41,7 @@ target_include_directories(qrcodegen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_pa
 
 add_library(river_common STATIC
     src/common/base64.cpp
+    src/common/device_key.cpp
     src/common/e2e_crypto.cpp
     src/common/net_transport.cpp
     src/common/protocol/messages.cpp
