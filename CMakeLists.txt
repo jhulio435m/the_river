@@ -89,7 +89,7 @@ target_link_libraries(the_river_server PRIVATE river_server_core)
 # ---- Admin console ------------------------------------------------------------
 
 add_executable(the_river_admin apps/admin/main.cpp)
-target_link_libraries(the_river_admin PRIVATE river_common)
+target_link_libraries(the_river_admin PRIVATE river_common qrcodegen)
 
 # ---- GUI client ---------------------------------------------------------------
 

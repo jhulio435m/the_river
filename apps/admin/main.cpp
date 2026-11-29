@@ -20,6 +20,8 @@
 #include "common/security_utils.h"
 #include "common/shared_config.h"
 #include "common/tor_connection.h"
+#include "common/totp.h"
+#include "qrcodegen.hpp"
 
 namespace {
 
@@ -121,6 +123,30 @@ void SendAdminText(SocketHandle sock, const std::string& text) {
 // Protocol v2 handshake (PROTOCOL_V2.md section 2). Returns true only after a
 // verified AUTH_OK followed by ACCESO CONCEDIDO. The console never publishes
 // an identity key (no KEY_SET): it cannot read or send E2E private messages.
+// Account name for the otpauth:// URI shown by /2fa on.
+std::string g_adminUser;
+
+// Prints `text` as a QR code with half-block characters: each character cell
+// holds two module rows (foreground = top, background = bottom), with the
+// 4-module white quiet zone scanners need.
+void PrintQrCode(const std::string& text) {
+    const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::LOW);
+    const int quiet = 4;
+    const int size = qr.getSize();
+    auto dark = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < size && y < size && qr.getModule(x, y);
+    };
+    for (int y = -quiet; y < size + quiet; y += 2) {
+        std::string row;
+        for (int x = -quiet; x < size + quiet; ++x) {
+            const bool top = dark(x, y);
+            const bool bottom = dark(x, y + 1);
+            row += std::string("\033[38;5;") + (top ? "0" : "15") + "m\033[48;5;" + (bottom ? "0" : "15") + "m\u2580";
+        }
+        std::cout << row << "\033[0m\n";
+    }
+}
+
 bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::string& pass) {
     std::string line;
     bool gotBanner = false;
@@ -151,7 +177,7 @@ bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::strin
 
     std::string expectedServerSig;
     bool verified = false;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 40; ++i) {
         if (!ReadProtocolLine(sock, line)) {
             Fatal("ERROR: Conexion cerrada durante la autenticacion.");
             return false;
@@ -216,6 +242,26 @@ bool AuthenticateV2(SocketHandle sock, const std::string& user, const std::strin
             std::cout << "\033[1;32m[*] ACCESO CONCEDIDO.\033[0m" << std::endl;
             return true;
         }
+        if (IsNotice(line, "2FA REQUIRED") || (verified && IsNotice(line, "CODIGO 2FA INCORRECTO"))) {
+            // Only after a verified AUTH_OK: a fake server never gets the code.
+            if (!verified) {
+                Fatal("ERROR: El servidor pidio el segundo factor sin verificar su identidad.");
+                return false;
+            }
+            if (IsNotice(line, "CODIGO 2FA INCORRECTO")) Fatal("Codigo incorrecto o caducado.");
+            std::cout << "\033[1;32mCODIGO 2FA (6 digitos, o codigo de respaldo xxxxx-xxxxx): \033[0m";
+            std::string code;
+            std::getline(std::cin, code);
+            code = river::protocol::SplitWhitespace(code).empty() ? "" : river::protocol::SplitWhitespace(code)[0];
+            const bool sixDigits = code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos;
+            if (code.empty() || code.find_first_of(":|") != std::string::npos) {
+                Fatal("ERROR: Codigo vacio.");
+                return false;
+            }
+            SendAdminLine(sock, std::string("[AUTH_TOTP]:") + (sixDigits ? "" : "backup:") + code);
+            continue;
+        }
+        if (line.rfind("RESUME:", 0) == 0) continue;  // the console never resumes sessions
         if (IsNotice(line, "FIRST LOGIN")) {
             Fatal("Primer acceso: cambia el identificador y la clave desde el cliente grafico antes de usar la consola.");
             return false;
@@ -283,7 +329,26 @@ void ReceiverLoop(SocketHandle sock) {
         if (line.rfind("[[USERS]]:", 0) == 0 || line.rfind("[USERS]:", 0) == 0) {
             continue;
         }
-        if (line.rfind("SESSION:", 0) == 0) {
+        if (line.rfind("SESSION:", 0) == 0 || line.rfind("RESUME:", 0) == 0) {
+            continue;
+        }
+        if (line.rfind("TOTP_SETUP:", 0) == 0) {
+            const std::string secret = line.substr(11);
+            std::cout << "\r\033[K\033[1;32m[*] Escanea este codigo con tu app de autenticacion "
+                         "(Aegis, 2FAS, Google Authenticator, Authy):\033[0m\n\n";
+            PrintQrCode(river::totp::ProvisioningUri("TheRiver", g_adminUser, Safe(secret)));
+            std::cout << "\n\033[1;33mClave manual: " << Safe(secret)
+                      << "\033[0m\nLuego escribe: /2fa confirm <codigo de 6 digitos>";
+            PrintPrompt();
+            continue;
+        }
+        if (line.rfind("TOTP_BACKUP:", 0) == 0) {
+            std::cout << "\r\033[K\033[1;32m[*] Codigos de respaldo (guardalos; cada uno sirve una vez y no se "
+                         "vuelven a mostrar):\033[0m\n";
+            std::stringstream ss(line.substr(12));
+            std::string code;
+            while (std::getline(ss, code, ',')) std::cout << "    \033[1;33m" << Safe(code) << "\033[0m\n";
+            PrintPrompt();
             continue;
         }
 
@@ -347,6 +412,7 @@ int main() {
     std::string adminPass;
     std::cout << "\033[1;32mIDENTIFICADOR DE ACCESO: \033[0m";
     std::getline(std::cin, adminUser);
+    g_adminUser = adminUser;
     std::cout << "\033[1;32mCLAVE DE ENCRIPTACION : \033[0m";
     adminPass = ReadSecretLine();
 
@@ -397,8 +463,23 @@ int main() {
                          "\n\033[1;32mADMIN>\033[0m ";
             continue;
         }
+        if (!parts.empty() && parts[0] == "/2fa") {
+            // Handled by the session itself, not as an admin command.
+            if (parts.size() == 2 && parts[1] == "on") {
+                SendAdminLine(adminSocket, "[TOTP_SETUP]");
+            } else if (parts.size() == 3 && parts[1] == "confirm") {
+                SendAdminLine(adminSocket, "[TOTP_CONFIRM]:" + parts[2]);
+            } else if (parts.size() == 3 && parts[1] == "off") {
+                const bool sixDigits = parts[2].size() == 6 && parts[2].find_first_not_of("0123456789") == std::string::npos;
+                SendAdminLine(adminSocket, std::string("[TOTP_DISABLE]:") + (sixDigits ? "" : "backup:") + parts[2]);
+            } else {
+                std::cout << "\033[1;33mUso: /2fa on | /2fa confirm <codigo> | /2fa off <codigo>\033[0m\n";
+            }
+            std::cout << "\033[1;32mADMIN>\033[0m ";
+            continue;
+        }
         if (!parts.empty() && parts[0] == "/help") {
-            std::cout << "\033[1;33mConsola: /clear /exit; /passwd <usuario> pide la clave sin eco. "
+            std::cout << "\033[1;33mConsola: /clear /exit; /2fa on|confirm|off; /passwd <usuario> pide la clave sin eco. "
                          "Los PM entrantes se muestran como [PM cifrado de <usuario>] y /msg no esta disponible: "
                          "usa el cliente grafico para mensajes privados.\033[0m\n";
         }

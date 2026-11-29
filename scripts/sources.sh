@@ -3,7 +3,7 @@
 
 COMMON_SRC="$(echo src/common/*.cpp src/common/protocol/*.cpp)"
 SERVER_SRC="$(echo src/server/*.cpp src/server/handlers/*.cpp) apps/server/main.cpp"
-ADMIN_SRC="apps/admin/main.cpp"
+ADMIN_SRC="apps/admin/main.cpp third_party/qrcodegen/qrcodegen.cpp"
 
 # Client code shared by every platform; each script adds its entry point
 # (apps/client/ui_*.cpp) and platform adapters.
