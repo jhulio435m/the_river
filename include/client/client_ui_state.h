@@ -19,6 +19,10 @@ struct ClientUiState {
     // Device enrollment code from admin /newdevice (shown after DISPOSITIVO NO AUTORIZADO).
     char enrollCode[32] = "";
     bool spanishUi = false;
+    // Unix time of the last /clear (river_client.cfg), so the room history the
+    // server replays stays hidden after the app is restarted too.
+    long long clearedThroughTs = 0;
+    bool clearMarkLoaded = false;
     bool autoScroll = true;
     bool usersPanelOpen = false;
     bool attachPickerOpen = false;

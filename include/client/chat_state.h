@@ -75,6 +75,9 @@ public:
     // Marks every attachment still waiting for data as failed (e.g. after the link drops).
     void FailRequestedAttachments();
     void ClearLogs();
+    // Last /clear (Unix time): room history up to it is not shown again.
+    long long ClearedThrough() const;
+    void SetClearedThrough(long long ts);
 
     std::vector<LogEntry> SnapshotLogs() const;
     std::vector<std::string> SnapshotActiveUsers() const;
@@ -107,7 +110,7 @@ private:
     mutable std::mutex chatMutex_;
     std::deque<LogEntry> chatLogs_;
     // /clear: room history older than this is not shown again when the server
-    // replays it at the next login (this run of the client only).
+    // replays it (persisted by the UI in river_client.cfg).
     long long clearedThroughTs_ = 0;
 
     mutable std::mutex usersMutex_;

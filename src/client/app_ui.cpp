@@ -1,4 +1,5 @@
 #include "client/app_ui.h"
+#include "client/client_settings.h"
 
 #include <cstdio>
 #include <string>
@@ -29,7 +30,7 @@ void ApplyEliteStyle() {
     s.ChildRounding = 0.0f;
     s.ItemSpacing = ImVec2(8, 5);
     s.FramePadding = ImVec2(8, 5);
-    s.FrameBorderSize = 0.0f;  // flat BBS buttons; access panels add frames to their inputs
+    s.FrameBorderSize = 1.0f;  // framed buttons and inputs
     s.DisabledAlpha = 0.45f;
 
     /* OLD CINEMATIC STYLE - Commented out
@@ -99,6 +100,16 @@ void RenderChatUi(ChatClient& client,
         ImVec4(0.0f, 1.0f, 0.0f, 1.0f),
         ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
     };
+
+    // /clear persistence: restore the saved mark on the first frame, then save
+    // it whenever /clear moves it.
+    if (!uiState.clearMarkLoaded) {
+        state.SetClearedThrough(uiState.clearedThroughTs);
+        uiState.clearMarkLoaded = true;
+    } else if (state.ClearedThrough() != uiState.clearedThroughTs) {
+        uiState.clearedThroughTs = state.ClearedThrough();
+        client_settings::SaveClientSettings(uiState);
+    }
 
     RenderHeaderBar(state, uiState, width, palette);
     if (state.IsAuthenticated() && state.GetConnectionState() == ConnState::AUTHENTICATED)

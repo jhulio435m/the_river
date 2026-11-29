@@ -32,6 +32,7 @@
 #include "client/attachment_utils.h"
 #include "client/chat_client.h"
 #include "client/chat_state.h"
+#include "client/client_settings.h"
 #include "client/command_processor.h"
 #include "client/terminal_sanitize.h"
 #include "common/base64.h"
@@ -867,6 +868,20 @@ void RunUnitTests() {
         CHECK(!st.AddRoomMessage("bob", "old", past, true, "alice") && st.SnapshotLogs().empty(),
               "U cleared history is not replayed after /clear");
         CHECK(st.AddRoomMessage("bob", "new live", past, false, "alice"), "U live messages still shown after /clear");
+    }
+    {
+        // The /clear mark survives a restart through river_client.cfg.
+        const std::string cfg = e2e::MakeTempDir("river_cfg_") + "/river_client.cfg";
+        ClientUiState saved;
+        saved.clearedThroughTs = 1764450000;
+        CHECK(client_settings::SaveClientSettings(saved, cfg.c_str()), "U settings saved");
+        ClientUiState loaded;
+        client_settings::LoadClientSettings(loaded, cfg.c_str());
+        CHECK(loaded.clearedThroughTs == 1764450000, "U /clear mark restored from river_client.cfg");
+        ChatState st;
+        st.SetClearedThrough(loaded.clearedThroughTs);
+        CHECK(!st.AddRoomMessage("bob", "old", 1764449000, true, "alice"), "U history before the saved mark stays hidden");
+        std::remove(cfg.c_str());
     }
     using river::SanitizeForTerminal;
     // Finding 14: admin console terminal sanitization.

@@ -310,3 +310,13 @@ void ChatState::ClearTwoFactorSetup() {
     std::lock_guard<std::mutex> lock(uiStateMutex_);
     twoFactorSetup_ = TwoFactorSetup{};
 }
+
+long long ChatState::ClearedThrough() const {
+    std::lock_guard<std::mutex> chatLock(chatMutex_);
+    return clearedThroughTs_;
+}
+
+void ChatState::SetClearedThrough(long long ts) {
+    std::lock_guard<std::mutex> chatLock(chatMutex_);
+    clearedThroughTs_ = ts;
+}

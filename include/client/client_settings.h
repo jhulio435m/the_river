@@ -55,6 +55,9 @@ inline void LoadClientSettings(ClientUiState& uiState, const char* path = kSetti
             else if (value == "en") uiState.spanishUi = false;
         } else if (key == "auto_scroll" && ParseSettingsBool(value, flag)) {
             uiState.autoScroll = flag;
+        } else if (key == "cleared_through" && !value.empty() && value.size() <= 18 &&
+                   value.find_first_not_of("0123456789") == std::string::npos) {
+            uiState.clearedThroughTs = std::stoll(value);
         }
     }
 }
@@ -69,6 +72,7 @@ inline bool SaveClientSettings(const ClientUiState& uiState, const char* path = 
         if (!out.is_open()) return false;
         out << "language=" << (uiState.spanishUi ? "es" : "en") << "\n";
         out << "auto_scroll=" << (uiState.autoScroll ? "1" : "0") << "\n";
+        if (uiState.clearedThroughTs > 0) out << "cleared_through=" << uiState.clearedThroughTs << "\n";
         out.flush();
         if (!out.good()) {
             out.close();
