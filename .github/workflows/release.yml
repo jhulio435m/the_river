@@ -56,7 +56,9 @@ jobs:
           P=package_linux/the_river
           mkdir -p "$P/tor_bin/docs"
           cp build/the_river_client "$P/"
-          cp -r assets packaging/tor_data packaging/LEEME.txt "$P/"
+          mkdir -p "$P/tor_data"
+          cp -r assets packaging/LEEME.txt "$P/"
+          cp packaging/runtime.env "$P/tor_data/runtime.env"   # onion template (filled by the user)
           cp tor_dist/tor/* "$P/tor_bin/"          # tor + the libraries it ships with
           cp tor_dist/data/geoip tor_dist/data/geoip6 "$P/tor_bin/"
           cp tor_dist/docs/tor.txt "$P/tor_bin/docs/LICENSE-tor.txt"
@@ -117,7 +119,9 @@ jobs:
           P=package_windows/the_river
           mkdir -p "$P/tor_bin/docs"
           cp the_river_client.exe "$P/"
-          cp -r assets packaging/tor_data packaging/LEEME.txt "$P/"
+          mkdir -p "$P/tor_data"
+          cp -r assets packaging/LEEME.txt "$P/"
+          cp packaging/runtime.env "$P/tor_data/runtime.env"   # onion template (filled by the user)
           sed -i 's/$/\r/' "$P/LEEME.txt" "$P/tor_data/runtime.env"   # Notepad-friendly line endings
           cp tor_dist/tor/tor.exe tor_dist/data/geoip tor_dist/data/geoip6 "$P/tor_bin/"
           cp tor_dist/docs/tor.txt "$P/tor_bin/docs/LICENSE-tor.txt"
