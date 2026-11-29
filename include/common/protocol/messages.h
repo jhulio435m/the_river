@@ -23,6 +23,12 @@ inline constexpr const char kMsg[] = "[MSG]:";
 inline constexpr const char kPm2[] = "[PM2]:";  // E2E PM, queued if the target is offline
 inline constexpr const char kPmx[] = "[PMX]:";  // E2E control, never queued
 inline constexpr const char kAttach2[] = "[ATTACH2]:";
+// Two-factor authentication (TOTP, PROTOCOL_V2.md "Two-factor authentication").
+inline constexpr const char kAuthTotp[] = "[AUTH_TOTP]:";        // during kPhaseTwoFactor
+inline constexpr const char kTotpSetup[] = "[TOTP_SETUP]";        // exact line, no args
+inline constexpr const char kTotpConfirm[] = "[TOTP_CONFIRM]:";
+inline constexpr const char kTotpDisable[] = "[TOTP_DISABLE]:";
+inline constexpr const char kLogout[] = "[LOGOUT]";               // exact line: revokes resume tokens
 // v1 handshake prefixes: answered with CLIENTE OBSOLETO.
 inline constexpr const char kLegacyLoginInit[] = "[LOGIN_INIT]:";
 inline constexpr const char kLegacyLoginProof[] = "[LOGIN_PROOF]:";
@@ -72,6 +78,13 @@ struct AttachOffer {
     std::string size;
 };
 bool ParseAttachOffer(const std::string& args, AttachOffer& out);
+
+// [AUTH_TOTP]:<6 digits> | backup:<code> | resume:<token>
+struct AuthTotp {
+    enum class Kind { Code, Backup, Resume } kind = Kind::Code;
+    std::string value;
+};
+bool ParseAuthTotp(const std::string& args, AuthTotp& out);
 
 // [KEY_GET]:<u1>[,<u2>...]: at most `maxNames` names, in request order
 // (empty names are kept; the caller skips them).

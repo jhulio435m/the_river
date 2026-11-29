@@ -40,6 +40,17 @@ bool ParseAttachOffer(const std::string& args, AttachOffer& out) {
     return true;
 }
 
+bool ParseAuthTotp(const std::string& args, AuthTotp& out) {
+    if (StartsWith(args, "backup:")) {
+        out = AuthTotp{AuthTotp::Kind::Backup, args.substr(7)};
+    } else if (StartsWith(args, "resume:")) {
+        out = AuthTotp{AuthTotp::Kind::Resume, args.substr(7)};
+    } else {
+        out = AuthTotp{AuthTotp::Kind::Code, args};
+    }
+    return !out.value.empty() && out.value.size() <= 128;
+}
+
 std::vector<std::string> ParseKeyGetNames(const std::string& args, std::size_t maxNames) {
     std::vector<std::string> names;
     std::size_t start = 0;

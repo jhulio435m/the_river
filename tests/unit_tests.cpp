@@ -13,6 +13,7 @@
 #include "common/protocol/wire.h"
 #include "common/secure_envelope.h"
 #include "common/security_utils.h"
+#include "common/totp.h"
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -71,6 +72,41 @@ void TestProtocolMessages() {
     frame.envelope.clear();
     assert(!ParseChunkFrame(BuildChunkFrame(frame), parsed));  // empty envelope
     assert(!ParseChunkFrame(std::string("\x00", 1), parsed));  // truncated header
+}
+
+void TestTotp() {
+    using namespace river::totp;
+    // RFC 4648 section 10.
+    assert(Base32Encode("") == "" && Base32Encode("f") == "MY" && Base32Encode("fo") == "MZXQ" &&
+           Base32Encode("foobar") == "MZXW6YTBOI");
+    std::string decoded;
+    assert(Base32Decode("mzxw 6ytb oi==", decoded) && decoded == "foobar");
+    assert(!Base32Decode("MZ1W", decoded));  // '1' is not Base32
+    // RFC 6238 appendix B (SHA-1 seed), truncated to 6 digits as authenticator apps do.
+    const std::string seed = "12345678901234567890";
+    assert(CodeAt(seed, StepAt(59), 8) == "94287082");
+    assert(CodeAt(seed, StepAt(1111111109), 8) == "07081804");
+    assert(CodeAt(seed, StepAt(59)) == "287082");
+    // Window and replay protection.
+    std::int64_t accepted = 0;
+    const std::int64_t t = 1111111109;
+    assert(Verify(seed, CodeAt(seed, StepAt(t)), t, 0, accepted) && accepted == StepAt(t));
+    assert(!Verify(seed, CodeAt(seed, StepAt(t)), t, accepted, accepted));       // same step again
+    assert(Verify(seed, CodeAt(seed, StepAt(t) - 1), t, 0, accepted));           // 30 s behind
+    assert(!Verify(seed, CodeAt(seed, StepAt(t) - 2), t, 0, accepted));          // too old
+    assert(!Verify(seed, "12345", t, 0, accepted) && !Verify(seed, "12a456", t, 0, accepted));
+    assert(NewSecret().size() == kSecretBytes);
+    const std::string backup = NewBackupCode();
+    assert(backup.size() == 11 && backup[5] == '-' && NormalizeBackupCode(backup).size() == 10);
+    assert(NormalizeBackupCode("AbCdE-fGhJk") == "abcdefghjk");
+    assert(ProvisioningUri("TheRiver", "ana maria", "ABC") ==
+           "otpauth://totp/TheRiver:ana%20maria?secret=ABC&issuer=TheRiver&digits=6&period=30");
+    river::protocol::AuthTotp msg;
+    assert(river::protocol::ParseAuthTotp("123456", msg) && msg.kind == river::protocol::AuthTotp::Kind::Code);
+    assert(river::protocol::ParseAuthTotp("backup:abcde-fghjk", msg) &&
+           msg.kind == river::protocol::AuthTotp::Kind::Backup && msg.value == "abcde-fghjk");
+    assert(river::protocol::ParseAuthTotp("resume:tok", msg) && msg.kind == river::protocol::AuthTotp::Kind::Resume);
+    assert(!river::protocol::ParseAuthTotp("", msg) && !river::protocol::ParseAuthTotp("resume:", msg));
 }
 
 void TestBase64RoundTrip() {
@@ -329,6 +365,7 @@ void TestClientSocketIsCloseOnExec() {
 int main() {
     TestProtocolWireHelpers();
     TestProtocolMessages();
+    TestTotp();
     TestBase64RoundTrip();
     TestSha256Vector();
     TestPasswordHashRoundTrip();

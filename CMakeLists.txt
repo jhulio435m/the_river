@@ -47,6 +47,7 @@ add_library(river_common STATIC
     src/common/security_utils.cpp
     src/common/shared_config.cpp
     src/common/tor_connection.cpp
+    src/common/totp.cpp
 )
 target_include_directories(river_common PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
