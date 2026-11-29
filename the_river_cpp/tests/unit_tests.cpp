@@ -9,6 +9,8 @@
 
 #include "common/base64.h"
 #include "common/net_platform.h"
+#include "common/protocol/messages.h"
+#include "common/protocol/wire.h"
 #include "common/secure_envelope.h"
 #include "common/security_utils.h"
 
@@ -25,6 +27,51 @@
 #endif
 
 namespace {
+
+void TestProtocolWireHelpers() {
+    using namespace river::protocol;
+    assert((SplitFields("a::b") == std::vector<std::string>{"a", "", "b"}));
+    assert((SplitFields("a:") == std::vector<std::string>{"a", ""}));
+    assert((SplitFields("x|y", '|') == std::vector<std::string>{"x", "y"}));
+    assert((SplitWhitespace("  /kick  bob \t loud ") == std::vector<std::string>{"/kick", "bob", "loud"}));
+    assert(RestAfterToken("/passwd bob my long pass", 2) == "my long pass");
+    assert(RestAfterToken("/kick bob", 2).empty());
+    unsigned long long v = 0;
+    assert(ParseStrictUnsigned("42", 100, v) && v == 42);
+    assert(!ParseStrictUnsigned("+1", 100, v) && !ParseStrictUnsigned("101", 100, v) && !ParseStrictUnsigned("", 9, v));
+    assert(HasControlOrSeparator("a:b") && HasControlOrSeparator("a|b") && HasControlOrSeparator("a\nb"));
+    assert(!HasControlOrSeparator("hwid-01"));
+}
+
+void TestProtocolMessages() {
+    using namespace river::protocol;
+    AuthStart start;
+    assert(ParseAuthStart("2:alice:hw:00ff", start) && start.version == "2" && start.user == "alice" &&
+           start.hwid == "hw" && start.clientNonce == "00ff");
+    assert(!ParseAuthStart("2:alice:hw", start));
+    Change2 change;
+    assert(ParseChange2("bob:salt:4096:aa:bb", change) && change.serverKeyHex == "bb");
+    assert(!ParseChange2("bob:salt:4096:aa", change));
+    PrivateEnvelope pm;
+    assert(ParsePrivateEnvelope("bob:QUJD:extra", pm) && pm.target == "bob" && pm.envelopeB64 == "QUJD:extra");
+    assert(!ParsePrivateEnvelope("bob", pm));
+    assert((ParseKeyGetNames("a,,b", 50) == std::vector<std::string>{"a", "", "b"}));
+    assert(ParseKeyGetNames("a,b,c", 2).size() == 2);
+
+    ChunkFrame frame;
+    frame.peer = "bob";
+    frame.attachmentId = "att1";
+    frame.index = 3;
+    frame.total = 9;
+    frame.envelope = std::string("\x00\x01payload", 9);
+    ChunkFrame parsed;
+    assert(ParseChunkFrame(BuildChunkFrame(frame), parsed));
+    assert(parsed.peer == "bob" && parsed.attachmentId == "att1" && parsed.index == 3 && parsed.total == 9 &&
+           parsed.envelope == frame.envelope);
+    frame.envelope.clear();
+    assert(!ParseChunkFrame(BuildChunkFrame(frame), parsed));  // empty envelope
+    assert(!ParseChunkFrame(std::string("\x00", 1), parsed));  // truncated header
+}
 
 void TestBase64RoundTrip() {
     const std::string input = "The River payload 123";
@@ -280,6 +327,8 @@ void TestClientSocketIsCloseOnExec() {
 }  // namespace
 
 int main() {
+    TestProtocolWireHelpers();
+    TestProtocolMessages();
     TestBase64RoundTrip();
     TestSha256Vector();
     TestPasswordHashRoundTrip();

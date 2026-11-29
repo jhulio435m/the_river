@@ -24,6 +24,8 @@ add_library(river_common STATIC
     src/common/security_utils.cpp
     src/common/shared_config.cpp
     src/common/net_transport.cpp
+    src/common/protocol/messages.cpp
+    src/common/protocol/wire.cpp
     src/common/tor_connection.cpp
 )
 target_include_directories(river_common PUBLIC

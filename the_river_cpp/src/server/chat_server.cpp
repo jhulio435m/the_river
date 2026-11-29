@@ -21,10 +21,14 @@
 
 #include "common/base64.h"
 #include "common/e2e_crypto.h"
+#include "common/protocol/messages.h"
+#include "common/protocol/wire.h"
 #include "common/scram.h"
 #include "common/secure_envelope.h"
 #include "common/security_utils.h"
 #include "common/shared_config.h"
+
+using namespace river::protocol;
 
 namespace {
 
@@ -172,73 +176,6 @@ std::string FormatDuration(time_t seconds) {
     return buf;
 }
 
-std::string RestAfterToken(const std::string& command, std::size_t tokenIndex) {
-    std::size_t pos = 0;
-    for (std::size_t i = 0; i < tokenIndex; ++i) {
-        pos = command.find_first_not_of(" \t", pos);
-        if (pos == std::string::npos) return "";
-        pos = command.find_first_of(" \t", pos);
-        if (pos == std::string::npos) return "";
-    }
-    pos = command.find_first_not_of(" \t", pos);
-    return pos == std::string::npos ? "" : command.substr(pos);
-}
-
-bool StartsWith(const std::string& value, const std::string& prefix) {
-    return value.rfind(prefix, 0) == 0;
-}
-
-std::vector<std::string> SplitWhitespace(const std::string& input) {
-    std::stringstream ss(input);
-    std::vector<std::string> parts;
-    std::string part;
-    while (ss >> part) parts.push_back(part);
-    return parts;
-}
-
-// Splits on ':' keeping empty fields ("a::b" -> {"a", "", "b"}).
-std::vector<std::string> SplitFields(const std::string& input) {
-    std::vector<std::string> fields;
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t sep = input.find(':', start);
-        if (sep == std::string::npos) {
-            fields.push_back(input.substr(start));
-            return fields;
-        }
-        fields.push_back(input.substr(start, sep - start));
-        start = sep + 1;
-    }
-}
-
-// Decimal digits only, no sign / whitespace, value <= maxValue.
-bool ParseStrictUnsigned(const std::string& text, unsigned long long maxValue, unsigned long long& out) {
-    if (text.empty() || text.size() > 19) return false;
-    unsigned long long value = 0;
-    for (char c : text) {
-        if (c < '0' || c > '9') return false;
-        value = value * 10 + static_cast<unsigned long long>(c - '0');
-    }
-    if (value > maxValue) return false;
-    out = value;
-    return true;
-}
-
-// Strict base64 decode; `canonical` receives the re-encoded form so the
-// server only ever relays canonical base64.
-bool DecodeB64Field(const std::string& b64, std::string& decoded, std::string& canonical) {
-    if (!river::base64::DecodeToString(b64, decoded)) return false;
-    canonical = river::base64::EncodeString(decoded);
-    return true;
-}
-
-bool HasControlOrSeparator(const std::string& value) {
-    for (unsigned char c : value) {
-        if (c < 0x20 || c == 0x7f || c == ':' || c == '|') return true;
-    }
-    return false;
-}
-
 std::string ToLowerAscii(std::string value) {
     for (char& c : value)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
@@ -266,50 +203,6 @@ std::string JsonEscape(const std::string& value) {
         }
     }
     return out;
-}
-
-void AppendU16(std::string& out, std::uint16_t value) {
-    out.push_back(static_cast<char>((value >> 8) & 0xff));
-    out.push_back(static_cast<char>(value & 0xff));
-}
-
-void AppendU32(std::string& out, std::uint32_t value) {
-    out.push_back(static_cast<char>((value >> 24) & 0xff));
-    out.push_back(static_cast<char>((value >> 16) & 0xff));
-    out.push_back(static_cast<char>((value >> 8) & 0xff));
-    out.push_back(static_cast<char>(value & 0xff));
-}
-
-bool ReadU16(const std::string& input, std::size_t& offset, std::uint16_t& value) {
-    if (offset + 2 > input.size()) return false;
-    value = static_cast<std::uint16_t>(
-        (static_cast<unsigned char>(input[offset]) << 8) |
-        static_cast<unsigned char>(input[offset + 1]));
-    offset += 2;
-    return true;
-}
-
-bool ReadU32(const std::string& input, std::size_t& offset, std::uint32_t& value) {
-    if (offset + 4 > input.size()) return false;
-    value = (static_cast<std::uint32_t>(static_cast<unsigned char>(input[offset])) << 24) |
-            (static_cast<std::uint32_t>(static_cast<unsigned char>(input[offset + 1])) << 16) |
-            (static_cast<std::uint32_t>(static_cast<unsigned char>(input[offset + 2])) << 8) |
-            static_cast<std::uint32_t>(static_cast<unsigned char>(input[offset + 3]));
-    offset += 4;
-    return true;
-}
-
-bool ReadSizedString(const std::string& input, std::size_t& offset, std::string& value) {
-    std::uint16_t size = 0;
-    if (!ReadU16(input, offset, size) || offset + size > input.size()) return false;
-    value.assign(input.data() + offset, size);
-    offset += size;
-    return true;
-}
-
-void AppendSizedString(std::string& out, const std::string& value) {
-    AppendU16(out, static_cast<std::uint16_t>(value.size()));
-    out.append(value);
 }
 
 }
@@ -667,34 +560,15 @@ bool ChatServer::SendDirectLineToUser(const std::string& toNick, const std::stri
 }
 
 bool ChatServer::RelayAttachmentChunk(const std::string& fromNick, const std::string& payload) {
-    std::size_t offset = 0;
-    std::string target;
-    std::string attachmentId;
-    std::uint32_t index = 0;
-    std::uint32_t totalChunks = 0;
-    if (!ReadSizedString(payload, offset, target) ||
-        !ReadSizedString(payload, offset, attachmentId) ||
-        !ReadU32(payload, offset, index) ||
-        !ReadU32(payload, offset, totalChunks) ||
-        !IsValidUsername(target) ||
-        attachmentId.empty() ||
-        attachmentId.size() > 80 ||
-        totalChunks == 0 ||
-        index >= totalChunks ||
-        offset >= payload.size()) {
+    ChunkFrame frame;
+    if (!ParseChunkFrame(payload, frame) || !IsValidUsername(frame.peer) || frame.attachmentId.empty() ||
+        frame.attachmentId.size() > kMaxAttachmentIdChars || frame.total == 0 || frame.index >= frame.total ||
+        frame.envelope.size() < river::e2e::kEnvelopeOverhead || frame.envelope.size() > kMaxChunkEnvelopeBytes) {
         return false;
     }
-
-    const std::string encryptedChunk = payload.substr(offset);
-    if (encryptedChunk.size() < river::e2e::kEnvelopeOverhead ||
-        encryptedChunk.size() > kMaxChunkEnvelopeBytes) return false;
-
-    std::string outbound;
-    AppendSizedString(outbound, fromNick);
-    AppendSizedString(outbound, attachmentId);
-    AppendU32(outbound, index);
-    AppendU32(outbound, totalChunks);
-    outbound.append(encryptedChunk);
+    const std::string target = frame.peer;
+    frame.peer = fromNick;  // relayed with the sender's name in the peer slot
+    const std::string outbound = BuildChunkFrame(frame);
 
     std::lock_guard<std::mutex> lk(clientsMutex_);
     for (auto& [sock, cl] : clients_) {
@@ -1167,11 +1041,13 @@ void ChatServer::HandleAdminCommand(SocketHandle clientSocket,
             SendLine(clientSocket, "SYSTEM: Uso: /passwd <user> <new-key>");
             return;
         }
-        if (!IsValidUsername(parts[1]) || !IsStrongEnoughPassword(parts[2])) {
+        // The new password may contain spaces: take the rest of the line.
+        const std::string newPassword = RestAfterToken(command, 2);
+        if (!IsValidUsername(parts[1]) || !IsStrongEnoughPassword(newPassword)) {
             SendLine(clientSocket, "SYSTEM: Usuario o clave no cumple la politica de seguridad.");
             return;
         }
-        if (repo_.ResetUserPassword(parts[1], parts[2])) {
+        if (repo_.ResetUserPassword(parts[1], newPassword)) {
             AuditAdminAction(currentClient.nick, "passwd", parts[1]);
             SendLine(clientSocket, "SYSTEM: Clave actualizada para " + parts[1]);
         } else {
