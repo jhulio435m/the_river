@@ -31,7 +31,7 @@ jobs:
             zip
 
       - name: Configure CMake
-        run: cmake -S the_river_cpp -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build client
         run: cmake --build build --target the_river_client --parallel
@@ -46,6 +46,7 @@ jobs:
         run: |
           mkdir -p package_linux/tor_bin
           cp build/the_river_client package_linux/
+          cp -r assets package_linux/
           cp tor_dist/tor/tor package_linux/tor_bin/
           cp tor_dist/tor/libcrypto.so.3 package_linux/tor_bin/
           cp tor_dist/tor/libevent-2.1.so.7 package_linux/tor_bin/
@@ -56,7 +57,7 @@ jobs:
           chmod +x package_linux/tor_bin/tor
           chmod +x package_linux/the_river_client
           cd package_linux
-          zip -r ../the_river_client_linux.zip the_river_client tor_bin
+          zip -r ../the_river_client_linux.zip the_river_client tor_bin assets
 
       - name: Upload Linux Zip Artifact
         uses: actions/upload-artifact@v4
@@ -95,7 +96,6 @@ jobs:
       - name: Build client using MinGW
         shell: msys2 {0}
         run: |
-          cd the_river_cpp
           bash scripts/build_client_windows.sh
 
       - name: Download Tor Expert Bundle (Windows)
@@ -109,12 +109,13 @@ jobs:
         shell: msys2 {0}
         run: |
           mkdir -p package_windows/tor_bin
-          cp the_river_cpp/the_river_client.exe package_windows/
+          cp the_river_client.exe package_windows/
+          cp -r assets package_windows/
           cp tor_dist/tor/tor.exe package_windows/tor_bin/
           cp tor_dist/data/geoip package_windows/tor_bin/
           cp tor_dist/data/geoip6 package_windows/tor_bin/
           cd package_windows
-          zip -r ../the_river_client_windows.zip the_river_client.exe tor_bin
+          zip -r ../the_river_client_windows.zip the_river_client.exe tor_bin assets
 
       - name: Upload Windows Zip Artifact
         uses: actions/upload-artifact@v4

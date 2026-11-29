@@ -152,8 +152,8 @@
     <section id="server" aria-labelledby="h-server">
       <h2 id="h-server"><span lang="es">Montar un servidor</span><span lang="en">Running a server</span></h2>
       <ol class="steps">
-        <li lang="es">Compila con <code>./build.sh</code> en <code>the_river_cpp/</code> (ver <a href="download.html#source">Compilar</a>).</li>
-        <li lang="en">Build with <code>./build.sh</code> in <code>the_river_cpp/</code> (see <a href="download.html#source">Build from source</a>).</li>
+        <li lang="es">Compila con <code>scripts/build_linux.sh</code> (ver <a href="download.html#source">Compilar</a>).</li>
+        <li lang="en">Build with <code>scripts/build_linux.sh</code> (see <a href="download.html#source">Build from source</a>).</li>
         <li lang="es">Define los secretos en tu gestor de servicios o en un archivo privado, nunca en el repositorio.</li>
         <li lang="en">Set the secrets in your service manager or a private file, never in the repository.</li>
         <li lang="es">Configura un servicio oculto de Tor que apunte al puerto local del servidor (el cliente se conecta al puerto 80 del <code>.onion</code>).</li>
@@ -181,7 +181,7 @@ HiddenServicePort 80 127.0.0.1:8888</code></pre>
       <h3><span lang="es">Consola de administración</span><span lang="en">Admin console</span></h3>
       <p lang="es">La consola <code>the_river_admin</code> se conecta como cualquier cliente, a través de Tor: necesita <code>THE_RIVER_ONION</code> y un proxy Tor local (puerto 9050 o <code>THE_RIVER_TOR_PROXY_PORT</code>). Ejecútala, introduce tus credenciales de admin y escribe <code>/help</code>.</p>
       <p lang="en">The <code>the_river_admin</code> console connects like any client, through Tor: it needs <code>THE_RIVER_ONION</code> and a local Tor proxy (port 9050 or <code>THE_RIVER_TOR_PROXY_PORT</code>). Run it, enter your admin credentials and type <code>/help</code>.</p>
-<pre><code>cd the_river/the_river_cpp
+<pre><code>cd the_river
 THE_RIVER_ONION=&lt;tu-direccion&gt;.onion ./the_river_admin</code></pre>
     </section>
 

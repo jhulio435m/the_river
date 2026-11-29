@@ -1,36 +1,55 @@
 # Build outputs
+build/
+build_*/
 *.o
 *.obj
 *.exe
 *.dll
 *.pdb
 *.cache
-*.log
 the_river_client
 the_river_server
 the_river_admin
 the_river_client_wsl
 the_river_server_wsl
+river_unit_tests
+river_crypto_tests
+river_integration_tests
+river_e2e_server_tests
+river_e2e_client_tests
 
-# Runtime data
+# Runtime data (server)
 *.db
 *.db-journal
 secure_river.db*
-chat_history.log
-client_runtime.log
-tor_runtime.log
+*.log
+admin_audit.jsonl
 tor_server_wsl.conf
 tor_bin/
 tor_data/
-.the_river_machine_id
 CirculoServer/
+
+# Runtime data (client): identity keys are private, never commit them
+river_identity_*.key
+river_known_keys.txt
+river_seen_ids.txt
+river_client.cfg
+.the_river_machine_id
+attachments_cache/
+
+# Local configuration
+.env
+.env.local
 
 # Local IDE/system files
 .DS_Store
 .vs/
+.vscode/
+.idea/
 .wrangler/
 ipch/
 *.opensdf
 *.sdf
 *.suo
 *.user
+compile_commands.json

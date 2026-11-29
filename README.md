@@ -1,54 +1,52 @@
 # The River
 
-C++ chat suite with Tor transport, ImGui client, admin console, SQLite user store, and attachment support.
+Private chat over Tor: a C++17 server (onion hidden service), a desktop/Termux GUI client (Dear ImGui) and an admin console. Logins use SCRAM-SHA-256 with mutual authentication; private messages and attachments are end-to-end encrypted.
 
-This repository is now scoped to the C++ implementation. The previous VB client/server artifacts and bundled Tor identity files were removed so the next repository can start clean.
+Current builds speak **protocol v2** ([`docs/PROTOCOL_V2.md`](docs/PROTOCOL_V2.md)). It is **not compatible with v1 clients**: the server answers them with `CLIENTE OBSOLETO` and closes the connection, so update clients, admin console and server together. An existing server database is migrated automatically on first start (v1 password hashes become SCRAM credentials; users keep their passwords).
 
-Current builds speak **protocol v2** (`the_river_cpp/docs/PROTOCOL_V2.md`): SCRAM-SHA-256 login with mutual authentication, end-to-end encrypted private messages and attachments, room history and offline private messages. Protocol v2 is **not compatible with v1 clients**: the server answers them with `CLIENTE OBSOLETO` and closes the connection, so update clients, admin console and server together. An existing server database is migrated automatically on first start (v1 password hashes become SCRAM credentials; users keep their passwords).
+## Repository layout
 
-## Layout
+```
+apps/            entry points: server/main.cpp, admin/main.cpp, client/ui_{glfw,win32,termux}.cpp
+src/ include/    the code, by layer (headers mirror src/)
+  common/          net transport, Tor, crypto (SCRAM, E2E), config
+  common/protocol/ the v2 wire format, shared by server, client and admin console
+  server/          chat server: session loop + handlers/, SQLite repository
+  client/          ChatClient (one file per feature), chat state, ImGui screens, platform adapters
+tests/           unit, crypto, integration and end-to-end suites (ctest)
+third_party/     vendored, unmodified: imgui (core + used backends), sqlite, stb
+assets/fonts/    fonts loaded by the client at runtime
+scripts/         build scripts (Linux, Windows, Termux), Termux helpers, demo recorder
+docs/            protocol spec, user guides, privacy and Termux setup
+site/            project website (Cloudflare Pages)
+```
 
-- `the_river_cpp/src/common/`: shared runtime config, Tor connection, crypto (SCRAM, E2E), base64.
-  - `src/common/protocol/`: the v2 wire format, shared by server, client and admin console: field helpers (`wire`) and one parser/builder per message (`messages`).
-- `the_river_cpp/src/server/`: chat server.
-  - `chat_server.cpp`: accept loop, outbound queues, heartbeat, broadcast.
-  - `server_session.cpp`: per-connection read loop, rate limits and `kCommandRoutes` (command prefix -> handler, with the connection state it requires).
-  - `handlers/`: one file per feature: `auth_handlers`, `messaging_handlers` (room, PM2/PMX, keys), `attachment_handlers`, `admin_commands` (`kAdminRoutes`).
-  - `user_repository.cpp`: SQLite store.
-- `the_river_cpp/src/client/`: GUI client.
-  - `chat_client.cpp`: connection lifecycle and receive loop; `chat_client_lines.cpp` routes each server line (`kLineRoutes`) to its handler.
-  - `chat_client_auth`, `chat_client_keys`, `chat_client_private`, `chat_client_attachments`: one file per feature.
-  - `chat_state`, `ui_sections`, `app_ui`: UI state and ImGui screens; `ui_*` / `file_picker_*` / `image_preview_*`: platform adapters.
-
-Dependencies only point down: UI -> client features -> protocol -> common (net, Tor, crypto). Adding a protocol command means: a parser in `common/protocol/messages`, a handler in the matching `handlers/` (server) or `chat_client_*` (client) file, and one row in the routing table.
-- `the_river_cpp/include/`: public headers for the C++ components.
-- `the_river_cpp/scripts/`: platform helper scripts.
-- `the_river_cpp/PRIVACY_SETUP.md`: required private environment variables.
+Dependencies only point down: UI -> client features -> protocol -> common (net, Tor, crypto). Each side routes incoming lines through one table: `kCommandRoutes` (`src/server/server_session.cpp`), `kAdminRoutes` (`src/server/handlers/admin_commands.cpp`) and `kLineRoutes` (`src/client/chat_client_lines.cpp`). Adding a protocol command means a parser in `common/protocol/messages`, a handler in the matching server `handlers/` or client `chat_client_*` file, and one row in the table.
 
 ## Build
 
+With CMake (also builds and runs the tests):
+
 ```bash
-cd the_river_cpp
-./build.sh
+cmake -S . -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
 ```
 
-The build produces:
+Without CMake, into the repository root:
 
-- `the_river_server`
-- `the_river_client`
-- `the_river_admin`
+| Script | Builds |
+| --- | --- |
+| `scripts/build_linux.sh` | server, admin console and client for Linux (or Termux) |
+| `scripts/build_client_linux.sh` / `build_client_termux.sh` | the client only |
+| `scripts/build_client_windows.sh` | 64-bit Windows client (mingw-w64 or MSYS2) |
+| `scripts/build_windows.sh` | Windows server, admin console and 32-bit client (mingw-w64 i686) |
 
 Generated binaries, databases, logs, and Tor runtime identity data are ignored by Git.
 
-Tests (`ctest`) include unit, crypto and integration tests plus two end-to-end tests: `river_e2e_server_tests` (drives the real server binary over TCP) and `river_e2e_client_tests` (runs the real client through a local SOCKS5 shim against scripted fake servers and the real server). They need neither Tor nor a display:
-
-```bash
-cmake -S the_river_cpp -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
-```
+The tests need neither Tor nor a display: `river_e2e_server_tests` drives the real server binary over TCP and `river_e2e_client_tests` runs the real client through a local SOCKS5 shim against scripted fake servers and the real server.
 
 ## Privacy
 
-Before running anything, configure the private values documented in `the_river_cpp/PRIVACY_SETUP.md`. The code no longer ships with a hardcoded onion address, shared encryption key, admin bootstrap password, or default user password.
+Before running anything, configure the private values documented in [`docs/PRIVACY_SETUP.md`](docs/PRIVACY_SETUP.md) (template: `.env.example`). The code does not ship with a hardcoded onion address, shared encryption key, admin bootstrap password, or default user password.
 
 - **Clients (GUI and admin console) only need `THE_RIVER_ONION`.** They do not use `THE_RIVER_AES_KEY`; that key is server-only (at-rest encryption of history and logs). Nobody should ask you for it to connect.
 - Optional client settings: `THE_RIVER_CLIENT_LOG=1` writes a diagnostic `client_runtime.log` (never message contents or credentials); `THE_RIVER_TOR_PROXY_PORT` changes the local Tor SOCKS port (default 9050).

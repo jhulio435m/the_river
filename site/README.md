@@ -53,8 +53,8 @@ Any static file server works; the pages use relative links only, so opening
 The clips in the "Demo real" section of `index.html` (and the one in
 `guide.html`) are real screen recordings of `the_river_server`,
 `the_river_admin` and two `the_river_client` windows. They are produced by
-`the_river_cpp/scripts/demo/record_demo.sh` (Xvfb + xdotool + ffmpeg; Tor is
-replaced by a local SOCKS5 shim) — see `the_river_cpp/scripts/demo/README.md`.
+`scripts/demo/record_demo.sh` (Xvfb + xdotool + ffmpeg; Tor is
+replaced by a local SOCKS5 shim) — see `scripts/demo/README.md`.
 Never replace them with mock-ups or edited composites.
 
 | File | What it shows |
@@ -65,7 +65,7 @@ Never replace them with mock-ups or edited composites.
 | `private.*` | `/fingerprint` on both sides, `/msg` and `/r` (E2E `[PM]` lines) |
 | `attachment.*` | Attach → zenity picker → `[IMG]` offer → bob previews the image |
 
-To refresh them: `the_river_cpp/scripts/demo/record_demo.sh --build` (writes
+To refresh them: `scripts/demo/record_demo.sh --build` (writes
 straight into `site/media/`). Videos are `<video muted loop playsinline
 preload="metadata">` with an mp4 (H.264) source first and webm (VP9) second;
 `site.js` plays them only while at least half visible and never under

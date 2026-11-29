@@ -34,7 +34,7 @@ jobs:
             pkg-config
 
       - name: Configure
-        run: cmake -S the_river_cpp -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 
       - name: Build
         run: cmake --build build --parallel
@@ -63,7 +63,7 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S the_river_cpp -B build
+          cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
@@ -92,10 +92,10 @@ jobs:
           cppcheck --enable=warning,performance,portability
           --error-exitcode=1
           --inline-suppr
-          -I the_river_cpp/include
+          -I include
           --suppress=missingIncludeSystem
           --suppress=*:*stb_image.h
-          the_river_cpp/src the_river_cpp/server.cpp the_river_cpp/admin_console.cpp
+          src apps
 
   clang-tidy:
     name: clang-tidy
@@ -119,17 +119,17 @@ jobs:
             pkg-config
 
       - name: Configure
-        run: cmake -S the_river_cpp -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
       - name: clang-tidy core
         run: >
           clang-tidy
           -p build
-          the_river_cpp/src/common/*.cpp
-          the_river_cpp/src/common/protocol/*.cpp
-          the_river_cpp/src/server/*.cpp
-          the_river_cpp/src/server/handlers/*.cpp
-          the_river_cpp/server.cpp
+          src/common/*.cpp
+          src/common/protocol/*.cpp
+          src/server/*.cpp
+          src/server/handlers/*.cpp
+          apps/server/main.cpp
 
   build-windows:
     name: Windows MinGW
@@ -161,5 +161,4 @@ jobs:
       - name: Build client using MinGW
         shell: msys2 {0}
         run: |
-          cd the_river_cpp
           bash scripts/build_client_windows.sh

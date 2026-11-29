@@ -120,7 +120,7 @@ printf 'THE_RIVER_ONION=%s\n' '&lt;tu-direccion&gt;.onion' &gt; tor_data/runtime
       <p lang="en">The client runs inside <strong>Termux:X11</strong> with a compact layout (collapsible users panel, one-tap attachments). You need Termux, the Termux:X11 Android app (official nightly release), <code>termux-x11-nightly</code>, <code>termux-api</code> and <code>tor</code>.</p>
 <pre><code>pkg install git
 git clone https://github.com/jhulio435m/the_river
-cd the_river/the_river_cpp
+cd the_river
 bash scripts/install_termux_dependencies.sh
 mkdir -p tor_data
 printf 'THE_RIVER_ONION=%s\n' '&lt;tu-direccion&gt;.onion' &gt; tor_data/runtime.env
@@ -167,8 +167,8 @@ THE_RIVER_ONION=&lt;tu-direccion&gt;.onion</code></pre>
       <p lang="en">You need a C++17 compiler, CMake, GLFW, OpenGL and OpenSSL 3. On Debian/Ubuntu:</p>
 <pre><code>sudo apt-get install -y build-essential cmake libgl1-mesa-dev libglfw3-dev libssl-dev pkg-config
 git clone https://github.com/jhulio435m/the_river
-cd the_river/the_river_cpp
-./build.sh</code></pre>
+cd the_river
+scripts/build_linux.sh</code></pre>
       <p lang="es">Produce <code>the_river_server</code>, <code>the_river_client</code> y <code>the_river_admin</code>. Para montar un servidor, sigue la <a href="guide.html#server">guía del servidor</a>.</p>
       <p lang="en">It produces <code>the_river_server</code>, <code>the_river_client</code> and <code>the_river_admin</code>. To run a server, follow the <a href="guide.html#server">server guide</a>.</p>
     </section>
