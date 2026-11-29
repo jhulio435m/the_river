@@ -2,7 +2,9 @@
 // line to its handler (handlers/*.cpp).
 
 #include <algorithm>
+#include <chrono>
 #include <ctime>
+#include <thread>
 
 #include "common/protocol/messages.h"
 #include "common/protocol/wire.h"
@@ -42,6 +44,7 @@ void ChatServer::HandleClient(SocketHandle clientSocket) {
     // so a shutdown racing with accept() still reaches this connection.
     conn.self = ChannelFor(clientSocket);
 
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
     SendLine(clientSocket, "SYSTEM: UPLINK ESTABLISHED. PROTO=2");
 
     while (true) {
