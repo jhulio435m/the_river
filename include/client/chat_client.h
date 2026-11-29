@@ -196,6 +196,7 @@ private:
     LineFlow OnKeyLookupLimitNotice(const std::string& line, const std::string& rest);
     LineFlow OnServerCloseNotice(const std::string& line, const std::string& rest);
     LineFlow OnKeyRejectedNotice(const std::string& line, const std::string& rest);
+    LineFlow OnSilentNotice(const std::string& line, const std::string& rest);
     LineFlow OnTwoFactorRequiredNotice(const std::string& line, const std::string& rest);
     LineFlow OnWrongTotpNotice(const std::string& line, const std::string& rest);
     LineFlow OnTotpSetupLine(const std::string& line, const std::string& rest);

@@ -1,6 +1,9 @@
 #include "client/ui_sections.h"
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
+#include <future>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -457,18 +460,14 @@ void RenderTwoFactorSetupModal(ChatClient& client, ChatState& state, ClientUiSta
             ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.45f, 1.0f), "%s",
                                Tr(uiState, "ENABLE TWO-FACTOR AUTHENTICATION", "ACTIVAR AUTENTICACION EN DOS PASOS"));
             ImGui::Separator();
-            ImGui::TextWrapped("%s", Tr(uiState,
-                                        "1. Scan this code with Aegis, 2FAS, Google Authenticator or Authy.",
-                                        "1. Escanea este codigo con Aegis, 2FAS, Google Authenticator o Authy."));
+            ImGui::TextWrapped("%s", Tr(uiState, "Scan with your authenticator app.", "Escanealo con tu app de autenticacion."));
             const ImVec2 display = ImGui::GetIO().DisplaySize;
             DrawQrCode(setup.provisioningUri, std::min(280.0f, std::min(display.x, display.y) * 0.45f));
-            ImGui::TextWrapped("%s", Tr(uiState, "Or type this key by hand:", "O escribe esta clave a mano:"));
             ImGui::TextColored(ImVec4(0.99f, 0.85f, 0.20f, 1.0f), "%s", setup.secretBase32.c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton(Tr(uiState, "Copy", "Copiar"))) ImGui::SetClipboardText(setup.secretBase32.c_str());
             ImGui::Spacing();
-            ImGui::TextWrapped("%s", Tr(uiState, "2. Type the 6-digit code the app shows:",
-                                        "2. Escribe el codigo de 6 digitos que muestra la app:"));
+            ImGui::TextWrapped("%s", Tr(uiState, "6-digit code:", "Codigo de 6 digitos:"));
             bool confirm = ImGui::InputText("##TOTP_CONFIRM", uiState.totpConfirm, sizeof(uiState.totpConfirm),
                                             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsDecimal);
             ImGui::SameLine();
@@ -483,11 +482,7 @@ void RenderTwoFactorSetupModal(ChatClient& client, ChatState& state, ClientUiSta
             ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.45f, 1.0f), "%s",
                                Tr(uiState, "2FA ENABLED // BACKUP CODES", "2FA ACTIVADA // CODIGOS DE RESPALDO"));
             ImGui::Separator();
-            ImGui::TextWrapped("%s", Tr(uiState,
-                                        "Save these codes somewhere safe. Each one logs you in once if you lose your phone. "
-                                        "They are not shown again.",
-                                        "Guarda estos codigos en un lugar seguro. Cada uno te deja entrar una vez si pierdes el "
-                                        "celular. No se vuelven a mostrar."));
+            ImGui::TextWrapped("%s", Tr(uiState, "One use each. Not shown again.", "Un uso cada uno. No se vuelven a mostrar."));
             std::string all;
             for (const std::string& code : setup.backupCodes) {
                 ImGui::TextColored(ImVec4(0.99f, 0.85f, 0.20f, 1.0f), "  %s", code.c_str());
@@ -552,17 +547,57 @@ void RenderUserContextMenu(ClientUiState& uiState, const std::string& user, bool
     }
 }
 
-void HandleAttachButton(ChatClient& client, ChatState& state, ClientUiState& uiState) {
-    uiState.attachPickerError.clear();
+// Native file dialogs (zenity, kdialog, GetOpenFileName...) block until the
+// user closes them. Run them off the UI thread so the window keeps repainting
+// (otherwise the desktop reports the client as "not responding"); the result
+// is applied on the UI thread by PollFileDialogs().
+struct DialogResult {
+    bool ok = false;
+    std::string path;
     AttachmentDraft draft;
-    std::string pickerError;
-    if (!PickAttachmentFile(draft, pickerError)) {
-        if (!pickerError.empty()) {
-            uiState.attachPickerError = pickerError;
+    std::string error;
+};
+struct PendingDialog {
+    std::future<DialogResult> result;
+    std::function<void(DialogResult&)> apply;
+};
+std::vector<PendingDialog>& PendingDialogs() {
+    static std::vector<PendingDialog> dialogs;  // UI thread only
+    return dialogs;
+}
+// One native dialog at a time; a second request while one is open is ignored.
+void RunFileDialog(std::function<DialogResult()> work, std::function<void(DialogResult&)> apply) {
+    if (!PendingDialogs().empty()) return;
+    PendingDialogs().push_back(PendingDialog{std::async(std::launch::async, std::move(work)), std::move(apply)});
+}
+void PollFileDialogs() {
+    auto& dialogs = PendingDialogs();
+    for (auto it = dialogs.begin(); it != dialogs.end();) {
+        if (it->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ++it;
+            continue;
+        }
+        DialogResult result = it->result.get();
+        auto apply = std::move(it->apply);
+        it = dialogs.erase(it);
+        apply(result);
+    }
+}
+DialogResult PickSavePathBlocking(const AttachmentPayload& attachment) {
+    DialogResult r;
+    r.ok = PickAttachmentSavePath(attachment, r.path, r.error);
+    return r;
+}
+
+void FinishAttach(ChatClient& client, ChatState& state, ClientUiState& uiState, DialogResult& picked) {
+    if (!picked.ok) {
+        if (!picked.error.empty()) {
+            uiState.attachPickerError = picked.error;
             uiState.attachPickerOpen = true;
         }
         return;
     }
+    const AttachmentDraft& draft = picked.draft;
 
     const std::string currentIdentity = state.CurrentIdentity();
     if (currentIdentity.empty()) {
@@ -580,6 +615,17 @@ void HandleAttachButton(ChatClient& client, ChatState& state, ClientUiState& uiS
             : state.LastError(uiState.spanishUi);
         uiState.attachPickerOpen = true;
     }
+}
+
+void HandleAttachButton(ChatClient& client, ChatState& state, ClientUiState& uiState) {
+    uiState.attachPickerError.clear();
+    RunFileDialog(
+        [] {
+            DialogResult r;
+            r.ok = PickAttachmentFile(r.draft, r.error);
+            return r;
+        },
+        [&client, &state, &uiState](DialogResult& r) { FinishAttach(client, state, uiState, r); });
 }
 
 void ResetAttachPicker(ClientUiState& uiState) {
@@ -647,17 +693,19 @@ bool CanOpenWithShell(const ChatState& state, const AttachmentPayload& attachmen
 void CopyReceivedAttachmentAs(ChatState& state, const AttachmentPayload& attachment) {
     state.AddSystemLog("SYSTEM: [!] " + attachment.displayName +
                        " no se abre desde el chat (tipo o extension no permitidos). Guardalo y revisalo antes de ejecutarlo.");
-    std::string savePath;
-    std::string saveError;
-    if (!PickAttachmentSavePath(attachment, savePath, saveError)) {
-        if (!saveError.empty()) state.AddSystemLog("SYSTEM: " + saveError);
-        return;
-    }
-    if (!CopyFileBinary(attachment.localPath, savePath, saveError)) {
-        state.AddSystemLog("SYSTEM: " + saveError);
-    } else {
-        state.AddSystemLog("SYSTEM: Attachment saved to " + savePath);
-    }
+    RunFileDialog([attachment] { return PickSavePathBlocking(attachment); },
+                  [&state, attachment](DialogResult& r) {
+                      if (!r.ok) {
+                          if (!r.error.empty()) state.AddSystemLog("SYSTEM: " + r.error);
+                          return;
+                      }
+                      std::string copyError;
+                      if (!CopyFileBinary(attachment.localPath, r.path, copyError)) {
+                          state.AddSystemLog("SYSTEM: " + copyError);
+                      } else {
+                          state.AddSystemLog("SYSTEM: Attachment saved to " + r.path);
+                      }
+                  });
 }
 
 void SaveAttachmentAs(ChatClient& client, ChatState& state, const AttachmentPayload& attachment) {
@@ -671,15 +719,15 @@ void SaveAttachmentAs(ChatClient& client, ChatState& state, const AttachmentPayl
         return;
     }
 
-    std::string savePath;
-    std::string saveError;
-    if (!PickAttachmentSavePath(attachment, savePath, saveError)) {
-        if (!saveError.empty()) state.AddSystemLog("SYSTEM: " + saveError);
-        return;
-    }
-
-    if (!client.RequestAttachment(attachment, savePath, "save"))
-        state.AddSystemLog("SYSTEM: Could not request the attachment.");
+    RunFileDialog([attachment] { return PickSavePathBlocking(attachment); },
+                  [&client, &state, attachment](DialogResult& r) {
+                      if (!r.ok) {
+                          if (!r.error.empty()) state.AddSystemLog("SYSTEM: " + r.error);
+                          return;
+                      }
+                      if (!client.RequestAttachment(attachment, r.path, "save"))
+                          state.AddSystemLog("SYSTEM: Could not request the attachment.");
+                  });
 }
 
 void OpenAttachmentModal(ChatClient& client,
@@ -828,17 +876,19 @@ void RenderAttachmentModal(ChatClient& client, ChatState& state, ClientUiState& 
         }
         if (!attachment.localPath.empty()) {
             if (ImGui::Button(Tr(uiState, "Save As...", "Guardar como..."), ImVec2(110, 0))) {
-                std::string savePath;
-                std::string saveError;
-                if (PickAttachmentSavePath(attachment, savePath, saveError)) {
-                    if (!CopyFileBinary(attachment.localPath, savePath, saveError)) {
-                        uiState.attachmentModalError = saveError;
-                    } else {
-                        state.AddSystemLog("SYSTEM: Attachment saved to " + savePath);
-                    }
-                } else if (!saveError.empty()) {
-                    uiState.attachmentModalError = saveError;
-                }
+                RunFileDialog([attachment] { return PickSavePathBlocking(attachment); },
+                              [&state, &uiState, attachment](DialogResult& r) {
+                                  if (!r.ok) {
+                                      if (!r.error.empty()) uiState.attachmentModalError = r.error;
+                                      return;
+                                  }
+                                  std::string copyError;
+                                  if (!CopyFileBinary(attachment.localPath, r.path, copyError)) {
+                                      uiState.attachmentModalError = copyError;
+                                  } else {
+                                      state.AddSystemLog("SYSTEM: Attachment saved to " + r.path);
+                                  }
+                              });
             }
             ImGui::SameLine();
         } else if (isRemoteAttachment) {
@@ -964,6 +1014,7 @@ void RenderAuthenticatedUi(ChatClient& client,
                            float width,
                            float height,
                            const UiPalette& palette) {
+    PollFileDialogs();
     const std::string currentIdentity = state.CurrentIdentity();
     const bool compactLayout = IsCompactLayout(width);
     const float headerHeight = HeaderHeightForWidth(width);

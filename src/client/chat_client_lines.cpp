@@ -47,6 +47,8 @@ const ChatClient::LineRoute ChatClient::kLineRoutes[] = {
     {LineMatch::Notice, "TIEMPO DE AUTENTICACION AGOTADO", "SERVER CLOSE NOTICE", &ChatClient::OnServerCloseNotice},
     {LineMatch::Notice, "LIMITE DE TRAFICO EXCEDIDO", "SERVER CLOSE NOTICE", &ChatClient::OnServerCloseNotice},
     {LineMatch::Notice, "CLAVE PUBLICA RECHAZADA", "KEY REJECTED", &ChatClient::OnKeyRejectedNotice},
+    // Routine confirmation of our own [KEY_SET]: nothing for the user to do.
+    {LineMatch::Notice, "CLAVE PUBLICA REGISTRADA", "KEY REGISTERED", &ChatClient::OnSilentNotice},
     {LineMatch::Notice, "2FA REQUIRED", "2FA REQUIRED", &ChatClient::OnTwoFactorRequiredNotice},
     {LineMatch::Notice, "CODIGO 2FA INCORRECTO", "2FA WRONG CODE", &ChatClient::OnWrongTotpNotice},
     {LineMatch::Prefix, "TOTP_SETUP:", "TOTP_SETUP", &ChatClient::OnTotpSetupLine},
@@ -402,6 +404,10 @@ ChatClient::LineFlow ChatClient::OnServerCloseNotice(const std::string& line, co
 ChatClient::LineFlow ChatClient::OnKeyRejectedNotice(const std::string& line, const std::string&) {
     state_.SetLastError(UiText("The server rejected the public key.", "El servidor rechazo la clave publica."));
     state_.AddSystemLog(line);
+    return LineFlow::Continue;
+}
+
+ChatClient::LineFlow ChatClient::OnSilentNotice(const std::string&, const std::string&) {
     return LineFlow::Continue;
 }
 

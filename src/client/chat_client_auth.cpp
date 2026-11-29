@@ -90,11 +90,9 @@ bool ChatClient::EnsureDeviceKey() {
     bool created = false;
     if (!river::device::LoadOrCreate(river::device::FileName(), deviceKey_, created)) return false;
     deviceKeyLoaded_ = true;
+    // No feed line: the server's "Equipo registrado" notice already says it
+    // (and /fingerprint device shows the fingerprint on demand).
     AppendClientLog(created ? "Device key created" : "Device key loaded");
-    if (created) {
-        state_.AddSystemLog("SYSTEM: Clave de este equipo generada (huella " +
-                            river::device::Fingerprint(deviceKey_.pub32) + ").");
-    }
     return true;
 }
 
