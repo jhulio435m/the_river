@@ -83,13 +83,14 @@ void ProcessLocalCommand(ChatClient& client,
     }
 
     if (cmd == "/help" || cmd == "/?") {
-        state.AddSystemLog("Commands: /clear /help /users /ping /msg <user> <text> /r <text> /fingerprint [user|device] /trust <user> /2fa on|off /logout");
-        state.AddSystemLog("  /msg (/pm, /w) sends an end-to-end encrypted private message; /r replies to the last one.");
-        state.AddSystemLog("  /fingerprint shows your key fingerprint, or <user>'s; compare it with them over another channel. /fingerprint device shows this device's key (what the admin sees in /devices).");
-        state.AddSystemLog("  /trust <user> accepts <user>'s changed key (after checking its fingerprint) and sends the messages held for them.");
-        state.AddSystemLog("  /2fa on enables a second factor (scan the QR with an authenticator app); /2fa off <code> disables it.");
-        state.AddSystemLog("  Up/Down recall sent lines, Tab completes nicknames.");
-        state.AddSystemLog("  Admins: /adminhelp lists server commands; other /commands are sent to the server.");
+        state.AddSystemLog("Comandos:");
+        state.AddSystemLog("  /msg <usuario> <texto>   mensaje privado cifrado (/r <texto> responde al ultimo)");
+        state.AddSystemLog("  /users   /ping   /clear   /logout");
+        state.AddSystemLog("  /fingerprint [usuario | device]   huella para comparar por otro canal");
+        state.AddSystemLog("  /trust <usuario>   acepta la nueva clave de un contacto");
+        state.AddSystemLog("  /2fa on   |   /2fa off <codigo>   verificacion en dos pasos");
+        state.AddSystemLog("  /adminhelp   comandos de administrador");
+        state.AddSystemLog("  Flechas: lineas enviadas   Tab: completa nombres");
         return;
     }
 
@@ -109,7 +110,7 @@ void ProcessLocalCommand(ChatClient& client,
 
     if (cmd == "/ping") {
         if (client.SendPing())
-            state.AddSystemLog("PING sent to server.");
+            state.AddSystemLog("SYSTEM: Ping enviado.");
         else
             state.AddSystemLog("Could not send PING.");
         return;

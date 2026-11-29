@@ -520,17 +520,27 @@ bool RenderAttachmentLine(const LogEntry& entry, bool isMe, const UiPalette& pal
     return clicked;
 }
 
+// One feed line, wrapped to the available width (long lines used to run off
+// the right edge). The selectable covers the wrapped block, so click, double
+// click and the right-click "Copy" menu still work; text is drawn only when
+// the block is on screen.
 bool RenderCopyableLine(const std::string& id, const std::string& text, const ImVec4& color) {
     const ImVec4 hoverColor(color.x * 0.18f, color.y * 0.18f, color.z * 0.18f, 0.60f);
     const ImVec4 activeColor(color.x * 0.28f, color.y * 0.28f, color.z * 0.28f, 0.85f);
-    const std::string label = text + "##" + id;
+    const float wrapWidth = std::max(40.0f, ImGui::GetContentRegionAvail().x);
+    const ImVec2 textSize = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrapWidth);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, color);
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, hoverColor);
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, activeColor);
-    const bool clicked = ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
-    ImGui::PopStyleColor(4);
+    const bool clicked = ImGui::Selectable(("##" + id).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick,
+                                           ImVec2(wrapWidth, textSize.y));
+    ImGui::PopStyleColor(3);
+    if (ImGui::IsItemVisible()) {
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), origin, ImGui::GetColorU32(color),
+                                            text.c_str(), nullptr, wrapWidth);
+    }
 
     if (ImGui::BeginPopupContextItem((id + "_menu").c_str())) {
         if (ImGui::Selectable("Copy")) ImGui::SetClipboardText(text.c_str());
@@ -971,10 +981,6 @@ void RenderHeaderBar(ChatState& state, ClientUiState& uiState, float width, cons
         ImGui::SetCursorPos(ImVec2(10, 28));
         ImGui::TextColored(ImVec4(1, 1, 0, 1), "[%s]",
                            UiStatusLabelForLanguage(state.GetConnectionState(), uiState.spanishUi));
-        if (width > 360.0f) {
-            ImGui::SetCursorPos(ImVec2(width - 210.0f, 32));
-            ImGui::TextDisabled("%s", Tr(uiState, "compact layout", "vista compacta"));
-        }
         return;
     }
 
@@ -1045,10 +1051,7 @@ void RenderAuthenticatedUi(ChatClient& client,
                           ImVec2(136, 34))) {
             uiState.usersPanelOpen = !uiState.usersPanelOpen;
         }
-        ImGui::SameLine();
-        ImGui::TextColored(UiStatusColor(state.GetConnectionState()), "[%s]",
-                           UiStatusLabelForLanguage(state.GetConnectionState(), uiState.spanishUi));
-        feedTop += 46.0f;
+        feedTop += 46.0f;  // the status is already in the header
 
         if (uiState.usersPanelOpen) {
             ImGui::SetCursorPos(ImVec2(8, feedTop));
@@ -1091,10 +1094,11 @@ void RenderAuthenticatedUi(ChatClient& client,
     ImGui::SetWindowFontScale(compactLayout ? 0.88f : 0.92f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 1));
     const std::vector<LogEntry> logs = state.SnapshotLogs();
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(logs.size()));
-    while (clipper.Step()) {
-        for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+    // Wrapped lines have different heights, so no ListClipper (it assumes one
+    // height); the feed holds at most 1000 entries and off-screen ones are
+    // not drawn (RenderCopyableLine).
+    {
+        for (int index = 0; index < static_cast<int>(logs.size()); ++index) {
             const LogEntry& entry = logs[index];
             const std::string lineId = "copy_line_" + std::to_string(index);
             if (entry.isSystem) {
@@ -1180,6 +1184,9 @@ void RenderAuthenticatedUi(ChatClient& client,
             ProcessLocalCommand(client, state, currentIdentity, submitted);
         }
         std::memset(uiState.input, 0, sizeof(uiState.input));
+        // Enter deactivates the field; take the focus back in this same frame
+        // so keys typed right after Enter are not lost.
+        ImGui::SetKeyboardFocusHere(-1);
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar();

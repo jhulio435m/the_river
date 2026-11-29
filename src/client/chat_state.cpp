@@ -174,6 +174,7 @@ bool ChatState::AddRoomMessage(const std::string& user,
                                bool fromHistory,
                                const std::string& currentUser) {
     std::lock_guard<std::mutex> chatLock(chatMutex_);
+    if (fromHistory && unixTs > 0 && unixTs <= clearedThroughTs_) return false;  // cleared by /clear
     if (fromHistory && unixTs > 0) {
         for (const auto& entry : chatLogs_) {
             if (!entry.isSystem && !entry.isAttachment && !entry.isPM &&
@@ -277,6 +278,7 @@ void ChatState::FailRequestedAttachments() {
 void ChatState::ClearLogs() {
     std::lock_guard<std::mutex> chatLock(chatMutex_);
     chatLogs_.clear();
+    clearedThroughTs_ = static_cast<long long>(std::time(nullptr));
 }
 
 std::vector<LogEntry> ChatState::SnapshotLogs() const {

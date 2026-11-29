@@ -858,6 +858,16 @@ void RunFakeHistoryTest() {
 
 // ---------------------------------------------------------------- unit-level checks
 void RunUnitTests() {
+    {
+        // /clear survives the history replay of the next login (same run).
+        ChatState st;
+        const long long past = static_cast<long long>(time(nullptr)) - 60;
+        CHECK(st.AddRoomMessage("bob", "old", past, true, "alice"), "U history shown before /clear");
+        st.ClearLogs();
+        CHECK(!st.AddRoomMessage("bob", "old", past, true, "alice") && st.SnapshotLogs().empty(),
+              "U cleared history is not replayed after /clear");
+        CHECK(st.AddRoomMessage("bob", "new live", past, false, "alice"), "U live messages still shown after /clear");
+    }
     using river::SanitizeForTerminal;
     // Finding 14: admin console terminal sanitization.
     const std::string osc52 = "hi\x1b]52;c;ZXZpbA==\x07 there";

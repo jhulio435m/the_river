@@ -106,6 +106,9 @@ private:
 
     mutable std::mutex chatMutex_;
     std::deque<LogEntry> chatLogs_;
+    // /clear: room history older than this is not shown again when the server
+    // replays it at the next login (this run of the client only).
+    long long clearedThroughTs_ = 0;
 
     mutable std::mutex usersMutex_;
     std::vector<std::string> activeUsers_;
