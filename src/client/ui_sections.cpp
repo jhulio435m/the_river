@@ -140,17 +140,15 @@ int CommandInputCallback(ImGuiInputTextCallbackData* data) {
         data->SelectionStart = data->SelectionEnd = data->CursorPos;
         uiState->focusComposer = false;
     }
-#ifndef _WIN32
-    const bool pasteRequested =
-        (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) ||
-        (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_Insert, false));
-    if (pasteRequested) {
+    // ImGui pastes on exactly Ctrl+V and Shift+Insert. Ctrl+Shift+V (the
+    // terminal habit) is not one of them, so only that combination is pasted
+    // here; also handling Ctrl+V pasted the clipboard twice.
+    const ImGuiIO& io = ImGui::GetIO();
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways && io.KeyCtrl && io.KeyShift && !io.KeyAlt &&
+        ImGui::IsKeyPressed(ImGuiKey_V, false)) {
         const char* clipboard = ImGui::GetClipboardText();
-        if (clipboard && clipboard[0] != '\0') data->InsertChars(data->CursorPos, clipboard);
+        if (clipboard != nullptr && clipboard[0] != '\0') data->InsertChars(data->CursorPos, clipboard);
     }
-#else
-    (void)data;
-#endif
     return 0;
 }
 
